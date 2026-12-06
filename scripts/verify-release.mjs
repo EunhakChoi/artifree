@@ -40,22 +40,27 @@ export function extract(archive, into) {
   if (archive.endsWith('.zip')) {
     assert.ok(windows, 'ZIP release archives are unpacked on Windows.');
     // Paths travel in the environment: `-Command` does not bind trailing
-    // arguments to $args.
+    // arguments to $args. `PSModulePath` is left out: started from PowerShell
+    // 7, Windows PowerShell inherits it and loads PowerShell 7's archive
+    // module, whose `Expand-Archive` cannot run on .NET Framework. Any error
+    // stops the command with a non-zero exit, so a failed unpack is never read
+    // as an empty package.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => name.toLowerCase() !== 'psmodulepath',
+      ),
+    );
     execFileSync(
       'powershell.exe',
       [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Expand-Archive -LiteralPath $env:ARTIFREE_ARCHIVE -DestinationPath $env:ARTIFREE_DEST',
+        "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:ARTIFREE_ARCHIVE -DestinationPath $env:ARTIFREE_DEST",
       ],
       {
         stdio: ['ignore', 'inherit', 'inherit'],
-        env: {
-          ...process.env,
-          ARTIFREE_ARCHIVE: archive,
-          ARTIFREE_DEST: into,
-        },
+        env: { ...env, ARTIFREE_ARCHIVE: archive, ARTIFREE_DEST: into },
       },
     );
   } else {
