@@ -64,10 +64,10 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The numbers decisions 0034 and 0060 document: 64 rooms, 16
-    /// participants per room, 4 per user of which 4 places are the owner's,
-    /// and 4 per tab, a 15 second lease, 128 kept events, and 4 events a
-    /// second per participant with a burst of 8.
+    /// The numbers decisions 0034, 0036 and 0060 document: 64 rooms per
+    /// actor, 16 participants per room of which 4 places are kept for the
+    /// owner, 4 per user and 4 per tab, a 15 second lease, 128 kept events,
+    /// and 4 events a second per participant with a burst of 8.
     pub const STANDARD: Self = Self {
         max_rooms: 64,
         max_participants: 16,
@@ -143,7 +143,7 @@ pub enum RoomError {
     TabFull,
     /// The user already has the most participants it may have in this room.
     UserFull,
-    /// The server already holds the most rooms it allows.
+    /// The actor already has participants in the most rooms it may be in.
     TooManyRooms,
     /// The participant sent events faster than it may.
     RateLimited {
@@ -163,7 +163,7 @@ impl fmt::Display for RoomError {
             Self::RoomFull => "the room has the most participants it allows",
             Self::TabFull => "this tab has the most participants it may have in the room",
             Self::UserFull => "this user has the most participants it may have in the room",
-            Self::TooManyRooms => "the server holds the most rooms it allows",
+            Self::TooManyRooms => "this user is in the most rooms it may be in",
             Self::RateLimited { .. } => "events are sent faster than allowed; retry shortly",
             Self::CursorAhead => "the position is beyond the newest event of the room",
             Self::Exhausted => "room counters are exhausted",

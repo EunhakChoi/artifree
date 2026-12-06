@@ -161,8 +161,8 @@ export function parseRoomSnapshot(
   }
   const own = members.filter((member) => member.is_me);
   if (own.length !== 1) return undefined;
-  // A tab belongs to one user, so a member in the viewer's tab is the viewer's
-  // user (decision 0060 rule 12).
+  // A tab belongs to one user, so a member or an event in the viewer's tab is
+  // the viewer's user (decision 0060 rule 12).
   const me = own[0]?.actor;
   if (members.some((member) => member.same_tab && member.actor !== me))
     return undefined;
@@ -176,7 +176,8 @@ export function parseRoomSnapshot(
       event.seq <= last ||
       event.seq > head ||
       event.is_me !== (event.participant === participant) ||
-      event.same_tab !== (event.tab === tab)
+      event.same_tab !== (event.tab === tab) ||
+      (event.same_tab && event.actor !== me)
     )
       return undefined;
     last = event.seq;

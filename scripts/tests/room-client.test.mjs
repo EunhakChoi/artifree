@@ -330,6 +330,11 @@ const refused = [
     },
     heartbeat,
   ],
+  [
+    "another user's event from the viewer's tab",
+    { events: [{ ...event(9, 5, 2), actor: 'u-other', label: 'Member' }] },
+    heartbeat,
+  ],
 ];
 
 for (const [name, change, expectation] of refused) {
