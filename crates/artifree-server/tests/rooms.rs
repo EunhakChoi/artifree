@@ -558,9 +558,13 @@ async fn a_resumed_join_delivers_what_came_while_its_participant_was_away_or_say
     assert_eq!((resumed.head, resumed.missed), (3, false));
 
     // While another participant is away more than the room keeps, the
-    // resuming join says so instead of passing silently.
+    // resuming join says so instead of passing silently. One user holds at
+    // most four places (decision 0060 rule 12), so the first two leave.
+    // The away participant joins first, so the room never empties.
     let away = harness.tab().await?;
     let gone = harness.enter(&away, &artifact, "page").await?;
+    harness.leave(&sending, &artifact, &sender).await?;
+    harness.leave(&reading, &artifact, &resumed).await?;
     let senders = [
         harness.tab().await?,
         harness.tab().await?,
@@ -568,24 +572,23 @@ async fn a_resumed_join_delivers_what_came_while_its_participant_was_away_or_say
     ];
     let mut talking = Vec::new();
     for tab in &senders {
-        for slot in ["a", "b", "c", "d"] {
-            talking.push((tab, harness.enter(tab, &artifact, slot).await?));
-        }
+        talking.push((tab, harness.enter(tab, &artifact, "page").await?));
     }
-    // Twelve senders, a burst of eight each, twice: 192 events, 128 kept.
-    for _ in 0..2 {
+    // Three senders, a burst of eight each, six times two seconds apart,
+    // within the away participant's lease: 144 events, 128 kept.
+    for _ in 0..6 {
         for (tab, who) in &talking {
             for _ in 0..8 {
                 let sent = harness.emit(tab, &artifact, who, "e").await?;
                 assert_eq!(sent.status, StatusCode::OK, "{}", sent.code());
             }
         }
-        harness.clock.advance(5_000);
+        harness.clock.advance(2_000);
     }
     let back = harness.enter(&away, &artifact, "page").await?;
     assert_eq!(back.participant, gone.participant);
     assert_eq!(back.events.len(), 128);
-    assert_eq!(back.events[0].seq, 3 + 192 - 127);
+    assert_eq!(back.events[0].seq, 3 + 144 - 127);
     assert!(back.missed, "the oldest events were dropped before it read");
     Ok(())
 }
@@ -1088,7 +1091,7 @@ async fn one_flooding_participant_does_not_stop_another_from_sending_or_reading(
 }
 
 #[tokio::test]
-async fn participants_per_tab_per_room_and_rooms_are_bounded() -> TestResult {
+async fn participants_per_tab_per_user_and_rooms_are_bounded() -> TestResult {
     let harness = Harness::new();
     let artifact = harness.artifact().await?;
     let tabs = [
@@ -1114,24 +1117,21 @@ async fn participants_per_tab_per_room_and_rooms_are_bounded() -> TestResult {
         StatusCode::OK
     );
 
-    // Sixteen participants per room.
-    for tab in &tabs[1..4] {
-        for slot in ["a", "b", "c", "d"] {
-            harness.enter(tab, &artifact, slot).await?;
-        }
-    }
-    let crowded = harness.join(&tabs[4], &artifact, "a").await?;
+    // Four participants per user (decision 0060 rule 12): another tab of the
+    // same user is refused too. Sixteen per room, with places kept for the
+    // owner, takes several users: `shared_rooms.rs` checks it.
+    let crowded = harness.join(&tabs[1], &artifact, "a").await?;
     assert_eq!(
         (crowded.status, crowded.code().as_str()),
         (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
     );
     assert!(
-        crowded.message().contains("room has"),
+        crowded.message().contains("this user"),
         "{}",
         crowded.message()
     );
-    let full = harness.enter(&tabs[1], &artifact, "a").await?;
-    assert_eq!(full.members.len(), 16, "the refused joins added nothing");
+    let full = harness.enter(&tabs[0], &artifact, "a").await?;
+    assert_eq!(full.members.len(), 4, "the refused joins added nothing");
 
     // Sixty-four rooms: this one plus 63 more fill them.
     for _ in 0..63 {
@@ -1184,7 +1184,9 @@ async fn concurrent_joins_never_exceed_the_bounds_of_a_room() -> TestResult {
             other => return Err(format!("unexpected status {other}").into()),
         }
     }
-    assert_eq!((joined, refused), (16, 24));
+    // One user holds at most four places of a room (decision 0060 rule 12),
+    // however its joins interleave.
+    assert_eq!((joined, refused), (4, 36));
     Ok(())
 }
 

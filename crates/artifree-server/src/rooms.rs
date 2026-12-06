@@ -3,8 +3,11 @@
 //! The pure room lives in `artifree-core`. This module gives it a monotonic
 //! clock, one lock, and the checks that need the server: the caller's tab is
 //! a runtime connection the server issued to this actor and has not closed,
-//! the artifact is the actor's and outside the trash, and the answer is the
-//! wire contract. A room is memory of this process. Nothing is written to a
+//! the caller is the artifact's owner or a member and the artifact is
+//! outside the trash, a joining user's label and standing come from the
+//! artifact's access list (decision 0060 rules 8 and 12), and the answer is
+//! the wire contract. An artifact has one room, shared by its owner and the
+//! members who join it. A room is memory of this process. Nothing is written to a
 //! database, and a restart empties every room.
 
 use std::sync::{Arc, Mutex};
@@ -14,9 +17,10 @@ use artifree_contracts::api::{
     ErrorCode, RoomEvent, RoomEventReceipt, RoomEventRequest, RoomHeartbeatRequest,
     RoomJoinRequest, RoomMember, RoomSnapshot,
 };
-use artifree_core::room::{Caller, Limits, RoomError, Rooms, Snapshot, TabKey};
-use artifree_domain::access::AccessGeneration;
-use artifree_domain::identity::{ActorId, ArtifactId, InvalidValue};
+use artifree_core::artifacts::AccessView;
+use artifree_core::room::{Caller, Joiner, Limits, RoomError, Rooms, Snapshot, TabKey};
+use artifree_domain::access::{Access, AccessGeneration};
+use artifree_domain::identity::{ActorId, ArtifactId, InvalidValue, UserLabel};
 use artifree_domain::room::{
     Epoch, EventData, EventKind, EventSeq, ParticipantId, PresenceState, Slot,
 };
@@ -96,8 +100,9 @@ impl RoomHub {
         }
     }
 
-    /// Removes the participants of each of `users` in its room of
-    /// `artifact` (decision 0060 rule 15). Their connections stay open.
+    /// Removes the participants of each of `users` from the room of
+    /// `artifact` (decision 0060 rule 15). Their connections and their places
+    /// in other rooms stay, and so does everyone else's place in this one.
     pub(crate) fn leave_members(&self, users: &[ActorId], artifact: &ArtifactId) {
         if let Ok(mut rooms) = self.rooms.lock() {
             rooms.leave_rooms(users, artifact);
@@ -137,6 +142,7 @@ fn room_error(error: RoomError) -> ApiError {
         ),
         RoomError::RoomFull
         | RoomError::TabFull
+        | RoomError::UserFull
         | RoomError::TooManyRooms
         | RoomError::RateLimited { .. } => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -247,6 +253,7 @@ fn snapshot(view: Snapshot) -> RoomSnapshot {
                 participant: member.participant.0,
                 tab: member.tab.0,
                 actor: member.actor.to_string(),
+                label: member.label.as_str().to_owned(),
                 is_me: member.is_me,
                 same_tab: member.same_tab,
                 state: member.state.to_string(),
@@ -259,6 +266,8 @@ fn snapshot(view: Snapshot) -> RoomSnapshot {
                 seq: event.seq.0,
                 participant: event.participant.0,
                 tab: event.tab.0,
+                actor: event.actor.to_string(),
+                label: event.label.as_str().to_owned(),
                 is_me: event.is_me,
                 same_tab: event.same_tab,
                 kind: event.kind.as_str().to_owned(),
@@ -283,24 +292,47 @@ pub(crate) async fn join(
     // The participant outlives the request, so the access generation is read
     // before the access check and confirmed after the join (decision 0060
     // rule 16).
-    let (owner, id) = (actor.clone(), located.artifact.clone());
-    let seen: AccessGeneration = state
+    let (caller, id) = (actor.clone(), located.artifact.clone());
+    let (seen, view): (AccessGeneration, AccessView) = state
         .run(move |artifacts| {
-            let seen = artifacts.access_generation(&owner, &id)?;
-            artifacts.artifact(&owner, &id)?;
-            Ok(seen)
+            let seen = artifacts.access_generation(&caller, &id)?;
+            // Outside the trash, for the owner too, as every room call that
+            // needs the artifact checks it.
+            artifacts.artifact(&caller, &id)?;
+            let view = artifacts.access(&caller, &id)?;
+            Ok((seen, view))
         })
         .await?;
+    let (label, access) = joiner_of(view, actor)?;
     let request = body?;
     let slot: Slot = text("slot", &request.slot)?;
     let presence = state_of(request.state.as_deref())?;
+    let who = Joiner {
+        label: &label,
+        access,
+    };
     let joined = located
         .act(state, actor, |rooms, now, caller| {
-            rooms.join(now, caller, slot, presence)
+            rooms.join(now, caller, &who, slot, presence)
         })
         .map(snapshot)?;
     state.confirm_access(actor, &located.artifact, seen).await?;
     Ok(joined)
+}
+
+/// The caller's label and standing as the artifact's access list holds them:
+/// the owner's, or the member's with its role. A caller the list does not
+/// name is the `404` of an unknown artifact (decision 0060 rule 4); the list
+/// was read for the caller, so that is only a race with a revocation.
+fn joiner_of(view: AccessView, actor: &ActorId) -> Result<(UserLabel, Access), ApiError> {
+    if view.owner == *actor {
+        return Ok((view.owner_label, Access::Owner));
+    }
+    view.members
+        .into_iter()
+        .find(|member| member.user == *actor)
+        .map(|member| (member.label, Access::Member(member.role)))
+        .ok_or_else(|| ApiError::not_found("artifact not found"))
 }
 
 /// Renews a participant's lease and reads the room.

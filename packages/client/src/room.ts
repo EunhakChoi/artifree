@@ -59,29 +59,37 @@ function fits(value: unknown, bytes: number): value is string {
   );
 }
 
+/** A user id or label as the server names a room's members: non-empty text. */
+function named(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
 function parseMember(value: unknown): RoomMember | undefined {
   if (!isRecord(value)) return undefined;
-  const { participant, tab, actor, is_me, same_tab, state } = value;
+  const { participant, tab, actor, label, is_me, same_tab, state } = value;
   if (
     !positive(participant) ||
     !positive(tab) ||
-    typeof actor !== 'string' ||
-    actor === '' ||
+    !named(actor) ||
+    !named(label) ||
     typeof is_me !== 'boolean' ||
     typeof same_tab !== 'boolean' ||
     !fits(state, MAX_STATE_BYTES)
   )
     return undefined;
-  return { participant, tab, actor, is_me, same_tab, state };
+  return { participant, tab, actor, label, is_me, same_tab, state };
 }
 
 function parseEvent(value: unknown): RoomEvent | undefined {
   if (!isRecord(value)) return undefined;
-  const { seq, participant, tab, is_me, same_tab, kind, data } = value;
+  const { seq, participant, tab, actor, label, is_me, same_tab, kind, data } =
+    value;
   if (
     !positive(seq) ||
     !positive(participant) ||
     !positive(tab) ||
+    !named(actor) ||
+    !named(label) ||
     typeof is_me !== 'boolean' ||
     typeof same_tab !== 'boolean' ||
     typeof kind !== 'string' ||
@@ -89,7 +97,7 @@ function parseEvent(value: unknown): RoomEvent | undefined {
     !fits(data, MAX_DATA_BYTES)
   )
     return undefined;
-  return { seq, participant, tab, is_me, same_tab, kind, data };
+  return { seq, participant, tab, actor, label, is_me, same_tab, kind, data };
 }
 
 /** What a response must agree with: the call it answers. */
@@ -151,7 +159,13 @@ export function parseRoomSnapshot(
     previous = member.participant;
     members.push(member);
   }
-  if (members.filter((member) => member.is_me).length !== 1) return undefined;
+  const own = members.filter((member) => member.is_me);
+  if (own.length !== 1) return undefined;
+  // A tab belongs to one user, so a member in the viewer's tab is the viewer's
+  // user (decision 0060 rule 12).
+  const me = own[0]?.actor;
+  if (members.some((member) => member.same_tab && member.actor !== me))
+    return undefined;
   const events: RoomEvent[] = [];
   let last = expect.after;
   const rawEvents: unknown[] = value.events;

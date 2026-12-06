@@ -17,6 +17,12 @@ product.
 > proposes that, once S02 implements sharing, an artifact's room is shared by
 > its owner and members. Until then rooms are keyed by actor and artifact as
 > below, and no numbered rule here changes.
+>
+> **Note, 2026-12-07 (S02g).** 0060 rule 12 is implemented: an artifact has
+> one room, shared by its owner and every member who joins it, with the caps
+> and labels 0060's S02g section describes. Where this record says rooms are
+> keyed by actor, or that the room cap and the numbers a room hands out are
+> kept per actor, 0060 rule 12 applies instead. The rest of this record holds.
 
 ## Context
 

@@ -11,15 +11,22 @@
 //!
 //! Who is who comes from facts the server established, never from a claim
 //! of the peer: the caller names its `actor`, `artifact` and `tab` through
-//! [`Caller`], and the room derives `is_me` and `same_tab` for every member
-//! and event it returns.
+//! [`Caller`], a join adds the user's label and standing through [`Joiner`],
+//! and the room derives `is_me` and `same_tab` for every member and event it
+//! returns.
+//!
+//! An artifact has one room, shared by its owner and every member who joins
+//! it (decision 0060 rule 12). No user holds more than
+//! [`Limits::max_per_user`] of its places, and [`Limits::owner_reserve`] of
+//! them are kept for the owner, so members cannot fill it.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::time::Duration;
 
-use artifree_domain::identity::{ActorId, ArtifactId};
+use artifree_domain::access::Access;
+use artifree_domain::identity::{ActorId, ArtifactId, UserLabel};
 use artifree_domain::room::{
     Epoch, EventData, EventKind, EventSeq, ParticipantId, PresenceState, Slot, TabLabel,
 };
@@ -32,12 +39,18 @@ const MAX_COUNTER: u64 = 9_007_199_254_740_991;
 /// none is a hint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Rooms with at least one participant that one actor may have
-    /// (decision 0036): the cap is per actor, so that one user's rooms
-    /// cannot keep another from opening a first.
+    /// Rooms one actor may have a participant in (decision 0036): the cap is
+    /// per actor, so that one user's rooms cannot keep another from opening
+    /// a first.
     pub max_rooms: usize,
     /// Participants in one room.
     pub max_participants: usize,
+    /// Participants one user may have in one room, so one member cannot fill
+    /// it (decision 0060 rule 12).
+    pub max_per_user: usize,
+    /// Places of a room that only its artifact's owner may take: members
+    /// together hold at most `max_participants - owner_reserve`.
+    pub owner_reserve: usize,
     /// Participants one tab may have in one room.
     pub max_per_tab: usize,
     /// How long a join or heartbeat keeps a participant present.
@@ -51,12 +64,15 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The numbers decision 0034 documents: 64 rooms, 16 participants per
-    /// room and 4 per tab, a 15 second lease, 128 kept events, and 4 events
-    /// a second per participant with a burst of 8.
+    /// The numbers decisions 0034 and 0060 document: 64 rooms, 16
+    /// participants per room, 4 per user of which 4 places are the owner's,
+    /// and 4 per tab, a 15 second lease, 128 kept events, and 4 events a
+    /// second per participant with a burst of 8.
     pub const STANDARD: Self = Self {
         max_rooms: 64,
         max_participants: 16,
+        max_per_user: 4,
+        owner_reserve: 4,
         max_per_tab: 4,
         lease: Duration::from_secs(15),
         kept_events: 128,
@@ -103,6 +119,17 @@ pub struct Caller<'caller> {
     pub tab: &'caller TabKey,
 }
 
+/// What the server knows of a joining user beyond [`Caller`]. Neither comes
+/// from a request body (decision 0060 rule 12).
+#[derive(Debug, Clone, Copy)]
+pub struct Joiner<'joiner> {
+    /// The user's label, as the server's registry holds it.
+    pub label: &'joiner UserLabel,
+    /// How the user stands towards the artifact: only its owner may take
+    /// the places kept for it.
+    pub access: Access,
+}
+
 /// Why a call was refused. Nothing was changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomError {
@@ -114,6 +141,8 @@ pub enum RoomError {
     RoomFull,
     /// The tab already has the most participants it may have in this room.
     TabFull,
+    /// The user already has the most participants it may have in this room.
+    UserFull,
     /// The server already holds the most rooms it allows.
     TooManyRooms,
     /// The participant sent events faster than it may.
@@ -133,6 +162,7 @@ impl fmt::Display for RoomError {
             Self::NotFound => "no such participant; join the room again",
             Self::RoomFull => "the room has the most participants it allows",
             Self::TabFull => "this tab has the most participants it may have in the room",
+            Self::UserFull => "this user has the most participants it may have in the room",
             Self::TooManyRooms => "the server holds the most rooms it allows",
             Self::RateLimited { .. } => "events are sent faster than allowed; retry shortly",
             Self::CursorAhead => "the position is beyond the newest event of the room",
@@ -152,6 +182,8 @@ pub struct MemberView {
     pub tab: TabLabel,
     /// The account of the member.
     pub actor: ActorId,
+    /// The label of that account when it joined.
+    pub label: UserLabel,
     /// Whether the member is the viewer's own participant.
     pub is_me: bool,
     /// Whether the member is in the viewer's tab, the viewer included.
@@ -169,6 +201,10 @@ pub struct EventView {
     pub participant: ParticipantId,
     /// The sender's tab.
     pub tab: TabLabel,
+    /// The sender's account.
+    pub actor: ActorId,
+    /// The label of that account when it joined.
+    pub label: UserLabel,
     /// Whether the viewer's own participant sent it.
     pub is_me: bool,
     /// Whether it came from the viewer's tab, the viewer included.
@@ -227,6 +263,9 @@ impl Pacer {
 struct Member {
     id: ParticipantId,
     epoch: Epoch,
+    actor: ActorId,
+    user: UserLabel,
+    access: Access,
     tab: TabKey,
     label: TabLabel,
     slot: Slot,
@@ -248,6 +287,8 @@ struct Member {
 struct Stored {
     seq: EventSeq,
     from: ParticipantId,
+    actor: ActorId,
+    user: UserLabel,
     tab: TabLabel,
     kind: EventKind,
     data: EventData,
@@ -256,27 +297,48 @@ struct Stored {
 #[derive(Debug, Default)]
 struct Room {
     members: Vec<Member>,
-    tabs: Vec<(TabKey, TabLabel)>,
+    /// The label of each tab with a participant here, by its user and key.
+    tabs: Vec<(ActorId, TabKey, TabLabel)>,
     events: VecDeque<Stored>,
     head: u64,
 }
 
+/// The last participant and tab numbers an artifact's room handed out.
+#[derive(Debug, Default, Clone, Copy)]
+struct Numbers {
+    participants: u64,
+    tabs: u64,
+}
+
 impl Room {
-    fn find(&self, tab: &TabKey, participant: ParticipantId, epoch: Epoch) -> Option<usize> {
+    fn find(&self, caller: &Caller<'_>, participant: ParticipantId, epoch: Epoch) -> Option<usize> {
         self.members.iter().position(|member| {
-            member.id == participant && member.epoch == epoch && member.tab == *tab
+            member.id == participant && member.epoch == epoch && member.holds(caller)
         })
+    }
+
+    fn has(&self, actor: &ActorId) -> bool {
+        self.members.iter().any(|member| member.actor == *actor)
+    }
+
+    /// The participants of `actor`'s tabs leave.
+    fn remove_actor(&mut self, actor: &ActorId) {
+        self.members.retain(|member| member.actor != *actor);
+        self.forget_empty_tabs();
     }
 
     fn forget_empty_tabs(&mut self) {
         let members = &self.members;
-        self.tabs
-            .retain(|(key, _)| members.iter().any(|member| member.tab == *key));
+        self.tabs.retain(|(actor, key, _)| {
+            members
+                .iter()
+                .any(|member| member.tab == *key && member.actor == *actor)
+        });
     }
 
     /// The members and unread events of `index`'s participant, reading from
     /// `after` or from the participant's floor, whichever is later.
-    fn snapshot(&self, index: usize, actor: &ActorId, after: u64, limits: &Limits) -> Snapshot {
+    fn snapshot(&self, index: usize, after: u64, limits: &Limits) -> Snapshot {
         let me = &self.members[index];
         let from = after.max(me.floor.0);
         let first_kept = self
@@ -294,7 +356,8 @@ impl Room {
                 .map(|member| MemberView {
                     participant: member.id,
                     tab: member.label,
-                    actor: actor.clone(),
+                    actor: member.actor.clone(),
+                    label: member.user.clone(),
                     is_me: member.id == me.id,
                     same_tab: member.label == me.label,
                     state: member.state.clone(),
@@ -308,6 +371,8 @@ impl Room {
                     seq: event.seq,
                     participant: event.from,
                     tab: event.tab,
+                    actor: event.actor.clone(),
+                    label: event.user.clone(),
                     is_me: event.from == me.id,
                     same_tab: event.tab == me.label,
                     kind: event.kind.clone(),
@@ -320,18 +385,11 @@ impl Room {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct RoomKey {
-    actor: ActorId,
-    artifact: ArtifactId,
-}
-
-impl RoomKey {
-    fn of(caller: &Caller<'_>) -> Self {
-        Self {
-            actor: caller.actor.clone(),
-            artifact: caller.artifact.clone(),
-        }
+impl Member {
+    /// Whether the call comes from this participant's tab, as its user: a
+    /// tab key is issued to one user, and both are compared all the same.
+    fn holds(&self, caller: &Caller<'_>) -> bool {
+        self.tab == *caller.tab && self.actor == *caller.actor
     }
 }
 
@@ -348,37 +406,31 @@ pub struct Counts {
 #[derive(Debug)]
 pub struct Rooms {
     limits: Limits,
-    table: HashMap<RoomKey, Room>,
-    /// The numbers handed out, kept per actor (decision 0036): a number is
-    /// only compared inside a room, which belongs to one actor, and a counter
-    /// shared by all actors would tell one user how many joins the others made.
-    counters: HashMap<ActorId, Counters>,
+    /// Each artifact's room (decision 0060 rule 12).
+    table: HashMap<ArtifactId, Room>,
+    /// The participant and tab numbers each artifact's room handed out, kept
+    /// for the process's life, so that a number is never handed out twice in
+    /// one artifact's room, even after the room emptied and was made anew: a
+    /// join after a participant's lease ran out always returns a new number.
+    /// A number is only compared inside its room, and a counter shared by
+    /// all rooms would tell one user how many joins the others made elsewhere
+    /// (decision 0036). One entry is kept per artifact whose room was ever
+    /// joined.
+    numbers: HashMap<ArtifactId, Numbers>,
+    /// The epochs handed out, kept per actor and never handed out twice, so
+    /// a connection a newer one replaced can never act again, even in a room
+    /// made anew after the old one emptied. A counter shared by all actors
+    /// would tell one user how many joins the others made (decision 0036).
+    epochs: HashMap<ActorId, u64>,
 }
 
-/// The next number of each kind an actor's rooms hand out.
-#[derive(Debug)]
-struct Counters {
-    participant: u64,
-    tab: u64,
-    epoch: u64,
-}
-
-impl Default for Counters {
-    fn default() -> Self {
-        Self {
-            participant: 1,
-            tab: 1,
-            epoch: 1,
-        }
-    }
-}
-
-fn take(counter: &mut u64) -> Result<u64, RoomError> {
-    let value = *counter;
-    if value > MAX_COUNTER {
-        return Err(RoomError::Exhausted);
-    }
-    *counter = value + 1;
+/// The next number after `issued`, which becomes the last one issued.
+fn take(issued: &mut u64) -> Result<u64, RoomError> {
+    let value = issued
+        .checked_add(1)
+        .filter(|value| *value <= MAX_COUNTER)
+        .ok_or(RoomError::Exhausted)?;
+    *issued = value;
     Ok(value)
 }
 
@@ -389,7 +441,8 @@ impl Rooms {
         Self {
             limits,
             table: HashMap::new(),
-            counters: HashMap::new(),
+            numbers: HashMap::new(),
+            epochs: HashMap::new(),
         }
     }
 
@@ -412,12 +465,12 @@ impl Rooms {
         self.table.retain(|_, room| !room.members.is_empty());
     }
 
-    /// Joins the room, or resumes the participant this tab already has in
-    /// `slot`. Resuming keeps the participant (no second entry appears) and
-    /// gives it a newer epoch, so the connection that held the older epoch
-    /// can no longer act. A participant whose lease ran out is gone: the
-    /// same call then makes a new one. The state is replaced by `state`, or
-    /// emptied if there is none.
+    /// Joins the artifact's room, or resumes the participant this tab already
+    /// has in `slot`. Resuming keeps the participant (no second entry
+    /// appears) and gives it a newer epoch, so the connection that held the
+    /// older epoch can no longer act. A participant whose lease ran out is
+    /// gone: the same call then makes a new one. The state is replaced by
+    /// `state`, or emptied if there is none.
     ///
     /// A new participant's snapshot has no events: an event sent before the
     /// join is never delivered to it. A resumed participant's snapshot holds
@@ -429,75 +482,68 @@ impl Rooms {
     ///
     /// # Errors
     ///
-    /// [`RoomError::RoomFull`], [`RoomError::TabFull`],
-    /// [`RoomError::TooManyRooms`] or [`RoomError::Exhausted`].
+    /// [`RoomError::RoomFull`], [`RoomError::UserFull`],
+    /// [`RoomError::TabFull`], [`RoomError::TooManyRooms`] or
+    /// [`RoomError::Exhausted`].
     pub fn join(
         &mut self,
         now: Duration,
         caller: &Caller<'_>,
+        joiner: &Joiner<'_>,
         slot: Slot,
         state: Option<PresenceState>,
     ) -> Result<Snapshot, RoomError> {
         self.sweep(now);
-        let key = RoomKey::of(caller);
         let state = state.unwrap_or_else(PresenceState::empty);
         let lease_until = now.saturating_add(self.limits.lease);
-        if let Some(room) = self.table.get_mut(&key)
+        let mut epochs = self.epochs.get(caller.actor).copied().unwrap_or(0);
+        let epoch = Epoch(take(&mut epochs)?);
+        if let Some(room) = self.table.get_mut(caller.artifact)
             && let Some(index) = room
                 .members
                 .iter()
-                .position(|member| member.tab == *caller.tab && member.slot == slot)
+                .position(|member| member.holds(caller) && member.slot == slot)
         {
-            let counters = self.counters.entry(caller.actor.clone()).or_default();
-            let epoch = Epoch(take(&mut counters.epoch)?);
+            self.epochs.insert(caller.actor.clone(), epochs);
             let member = &mut room.members[index];
             member.epoch = epoch;
+            member.user = joiner.label.clone();
             member.state = state;
             member.lease_until = lease_until;
             let read = member.read.0;
-            return Ok(room.snapshot(index, caller.actor, read, &self.limits));
+            return Ok(room.snapshot(index, read, &self.limits));
         }
-        if let Some(room) = self.table.get(&key) {
-            if room.members.len() >= self.limits.max_participants {
-                return Err(RoomError::RoomFull);
-            }
-            let own = room
-                .members
-                .iter()
-                .filter(|member| member.tab == *caller.tab)
-                .count();
-            if own >= self.limits.max_per_tab {
-                return Err(RoomError::TabFull);
-            }
-        } else if self
-            .table
-            .keys()
-            .filter(|room| room.actor == *caller.actor)
-            .count()
-            >= self.limits.max_rooms
-        {
-            return Err(RoomError::TooManyRooms);
-        }
-        let counters = self.counters.entry(caller.actor.clone()).or_default();
-        let id = ParticipantId(take(&mut counters.participant)?);
-        let epoch = Epoch(take(&mut counters.epoch)?);
-        let known = self.table.get(&key).and_then(|room| {
+        self.admit(caller, joiner)?;
+        let mut numbers = self
+            .numbers
+            .get(caller.artifact)
+            .copied()
+            .unwrap_or_default();
+        let known = self.table.get(caller.artifact).and_then(|room| {
             room.tabs
                 .iter()
-                .find(|(tab, _)| tab == caller.tab)
-                .map(|(_, label)| *label)
+                .find(|(actor, tab, _)| tab == caller.tab && actor == caller.actor)
+                .map(|(_, _, label)| *label)
         });
+        let id = ParticipantId(take(&mut numbers.participants)?);
         let label = match known {
             Some(label) => label,
-            None => TabLabel(take(&mut counters.tab)?),
+            None => TabLabel(take(&mut numbers.tabs)?),
         };
-        let room = self.table.entry(key).or_default();
+        // Nothing below fails, so a refused join changed nothing.
+        self.epochs.insert(caller.actor.clone(), epochs);
+        self.numbers.insert(caller.artifact.clone(), numbers);
+        let room = self.table.entry(caller.artifact.clone()).or_default();
         if known.is_none() {
-            room.tabs.push((caller.tab.clone(), label));
+            room.tabs
+                .push((caller.actor.clone(), caller.tab.clone(), label));
         }
         room.members.push(Member {
             id,
             epoch,
+            actor: caller.actor.clone(),
+            user: joiner.label.clone(),
+            access: joiner.access,
             tab: caller.tab.clone(),
             label,
             slot,
@@ -511,7 +557,55 @@ impl Rooms {
         });
         let index = room.members.len() - 1;
         let head = room.head;
-        Ok(room.snapshot(index, caller.actor, head, &self.limits))
+        Ok(room.snapshot(index, head, &self.limits))
+    }
+
+    /// Refuses a new participant the limits do not allow: another room for an
+    /// actor at its cap, a room at its cap or, for a member, at the places
+    /// not kept for the owner, a tab or a user with all the participants it
+    /// may have.
+    fn admit(&self, caller: &Caller<'_>, joiner: &Joiner<'_>) -> Result<(), RoomError> {
+        let room = self.table.get(caller.artifact);
+        let present = room.is_some_and(|room| room.has(caller.actor));
+        if !present
+            && self
+                .table
+                .values()
+                .filter(|room| room.has(caller.actor))
+                .count()
+                >= self.limits.max_rooms
+        {
+            return Err(RoomError::TooManyRooms);
+        }
+        let Some(room) = room else {
+            return Ok(());
+        };
+        let members = &room.members;
+        let held_by_members = members
+            .iter()
+            .filter(|member| member.access != Access::Owner)
+            .count();
+        let open_to_members = self
+            .limits
+            .max_participants
+            .saturating_sub(self.limits.owner_reserve);
+        if members.len() >= self.limits.max_participants
+            || (joiner.access != Access::Owner && held_by_members >= open_to_members)
+        {
+            return Err(RoomError::RoomFull);
+        }
+        let tabs = members.iter().filter(|member| member.holds(caller)).count();
+        if tabs >= self.limits.max_per_tab {
+            return Err(RoomError::TabFull);
+        }
+        let users = members
+            .iter()
+            .filter(|member| member.actor == *caller.actor)
+            .count();
+        if users >= self.limits.max_per_user {
+            return Err(RoomError::UserFull);
+        }
+        Ok(())
     }
 
     /// Renews the lease of a participant and reads the room: the members
@@ -536,10 +630,10 @@ impl Rooms {
         self.sweep(now);
         let room = self
             .table
-            .get_mut(&RoomKey::of(caller))
+            .get_mut(caller.artifact)
             .ok_or(RoomError::NotFound)?;
         let index = room
-            .find(caller.tab, participant, epoch)
+            .find(caller, participant, epoch)
             .ok_or(RoomError::NotFound)?;
         if after.0 > room.head {
             return Err(RoomError::CursorAhead);
@@ -550,7 +644,7 @@ impl Rooms {
         if let Some(state) = state {
             member.state = state;
         }
-        Ok(room.snapshot(index, caller.actor, after.0, &self.limits))
+        Ok(room.snapshot(index, after.0, &self.limits))
     }
 
     /// Sends one ephemeral event to the room. It is delivered to whoever is
@@ -573,10 +667,10 @@ impl Rooms {
         self.sweep(now);
         let room = self
             .table
-            .get_mut(&RoomKey::of(caller))
+            .get_mut(caller.artifact)
             .ok_or(RoomError::NotFound)?;
         let index = room
-            .find(caller.tab, participant, epoch)
+            .find(caller, participant, epoch)
             .ok_or(RoomError::NotFound)?;
         let seq = room
             .head
@@ -589,10 +683,13 @@ impl Rooms {
             .admit(now, &self.limits)
             .map_err(|retry_after| RoomError::RateLimited { retry_after })?;
         let (from, tab) = (member.id, member.label);
+        let (actor, user) = (member.actor.clone(), member.user.clone());
         room.head = seq;
         room.events.push_back(Stored {
             seq: EventSeq(seq),
             from,
+            actor,
+            user,
             tab,
             kind,
             data,
@@ -617,41 +714,53 @@ impl Rooms {
         epoch: Epoch,
     ) -> Result<(), RoomError> {
         self.sweep(now);
-        let key = RoomKey::of(caller);
-        let room = self.table.get_mut(&key).ok_or(RoomError::NotFound)?;
+        let room = self
+            .table
+            .get_mut(caller.artifact)
+            .ok_or(RoomError::NotFound)?;
         let index = room
-            .find(caller.tab, participant, epoch)
+            .find(caller, participant, epoch)
             .ok_or(RoomError::NotFound)?;
         room.members.remove(index);
         room.forget_empty_tabs();
         if room.members.is_empty() {
-            self.table.remove(&key);
+            self.table.remove(caller.artifact);
         }
         Ok(())
     }
 
-    /// Removes every participant in every room of `actor`, as when the user
-    /// is disabled (decision 0036).
+    /// Removes every participant of `actor` in every room, as when the user
+    /// is disabled (decision 0036). The others stay.
     pub fn leave_actor(&mut self, actor: &ActorId) {
-        self.table.retain(|key, _| key.actor != *actor);
+        for room in self.table.values_mut() {
+            room.remove_actor(actor);
+        }
+        self.table.retain(|_, room| !room.members.is_empty());
     }
 
-    /// Removes every participant of each of `users` in its room of
-    /// `artifact`, as a move of `artifact` to the trash does for its members
-    /// (decision 0060 rule 15). Their rooms of other artifacts stay.
+    /// Removes every participant of each of `users` in the room of
+    /// `artifact`, as a revocation or a move of `artifact` to the trash does
+    /// (decision 0060 rule 15). Their places in other rooms, and everyone
+    /// else's in this one, stay.
     pub fn leave_rooms(&mut self, users: &[ActorId], artifact: &ArtifactId) {
-        self.table
-            .retain(|key, _| key.artifact != *artifact || !users.contains(&key.actor));
+        let Some(room) = self.table.get_mut(artifact) else {
+            return;
+        };
+        for user in users {
+            room.remove_actor(user);
+        }
+        if room.members.is_empty() {
+            self.table.remove(artifact);
+        }
     }
 
-    /// Removes every participant of a tab in every room of `actor`, as when
-    /// the tab's connection is closed.
+    /// Removes every participant of `actor`'s tab in every room, as when the
+    /// tab's connection is closed.
     pub fn leave_tab(&mut self, actor: &ActorId, tab: &TabKey) {
-        for (key, room) in &mut self.table {
-            if key.actor == *actor {
-                room.members.retain(|member| member.tab != *tab);
-                room.forget_empty_tabs();
-            }
+        for room in self.table.values_mut() {
+            room.members
+                .retain(|member| member.tab != *tab || member.actor != *actor);
+            room.forget_empty_tabs();
         }
         self.table.retain(|_, room| !room.members.is_empty());
     }
@@ -660,6 +769,7 @@ impl Rooms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use artifree_domain::access::Role;
 
     /// Unwraps a fixture call whose failure would be a bug in the test.
     trait Ready<T> {
@@ -698,9 +808,15 @@ mod tests {
         text.parse().ready()
     }
 
-    /// One tab of the fixture actor in the fixture artifact.
+    fn label(text: &str) -> UserLabel {
+        text.parse().ready()
+    }
+
+    /// One tab of the fixture actor, the owner, in the fixture artifact.
     struct Tab {
         actor: ActorId,
+        label: UserLabel,
+        access: Access,
         artifact: ArtifactId,
         key: TabKey,
     }
@@ -709,8 +825,17 @@ mod tests {
         fn new(connection: &str) -> Self {
             Self {
                 actor: actor(),
+                label: label("Owner"),
+                access: Access::Owner,
                 artifact: artifact('a'),
                 key: TabKey::new(connection),
+            }
+        }
+
+        fn joiner(&self) -> Joiner<'_> {
+            Joiner {
+                label: &self.label,
+                access: self.access,
             }
         }
 
@@ -733,7 +858,9 @@ mod tests {
     }
 
     fn join(rooms: &mut Rooms, now: u64, tab: &Tab, name: &str) -> Snapshot {
-        rooms.join(at(now), &tab.caller(), slot(name), None).ready()
+        rooms
+            .join(at(now), &tab.caller(), &tab.joiner(), slot(name), None)
+            .ready()
     }
 
     #[test]
@@ -1086,21 +1213,71 @@ mod tests {
     }
 
     #[test]
-    fn an_actor_has_its_own_rooms() {
+    fn two_users_share_the_artifacts_room_with_the_identity_the_server_gave() {
+        let mut rooms = rooms();
+        let owner = Tab::new("tab-owner");
+        let member = tab_of(other_actor(), "tab-member", 'a');
+        let mine = join(&mut rooms, 0, &owner, "page");
+        let theirs = join(&mut rooms, 1, &member, "page");
+        assert_eq!(
+            rooms.counts(),
+            Counts {
+                rooms: 1,
+                participants: 2
+            }
+        );
+        let who: Vec<_> = theirs
+            .members
+            .iter()
+            .map(|seen| (seen.actor.clone(), seen.label.as_str(), seen.is_me))
+            .collect();
+        assert_eq!(
+            who,
+            [(actor(), "Owner", false), (other_actor(), "Member", true)],
+            "each member is named by the server's user id and label"
+        );
+        rooms
+            .send(
+                at(2),
+                &member.caller(),
+                theirs.participant,
+                theirs.epoch,
+                kind(),
+                data("hi"),
+            )
+            .ready();
+        let seen = rooms
+            .heartbeat(
+                at(3),
+                &owner.caller(),
+                mine.participant,
+                mine.epoch,
+                EventSeq(0),
+                None,
+            )
+            .ready();
+        let event = seen.events.first().map(|event| {
+            (
+                event.actor.clone(),
+                event.label.as_str(),
+                event.is_me,
+                event.same_tab,
+            )
+        });
+        assert_eq!(event, Some((other_actor(), "Member", false, false)));
+    }
+
+    #[test]
+    fn a_user_cannot_act_as_anothers_participant_even_with_its_tab_key() {
         let mut rooms = rooms();
         let tab = Tab::new("tab-one");
         let mine = join(&mut rooms, 0, &tab, "page");
-        let other_actor: ActorId = "someone".parse().ready();
-        let impostor = Caller {
-            actor: &other_actor,
-            artifact: &tab.artifact,
-            tab: &tab.key,
-        };
+        let impostor = tab_of(other_actor(), "tab-one", 'a');
         assert_eq!(
             rooms
                 .heartbeat(
                     at(1),
-                    &impostor,
+                    &impostor.caller(),
                     mine.participant,
                     mine.epoch,
                     EventSeq(0),
@@ -1109,16 +1286,18 @@ mod tests {
                 .err(),
             Some(RoomError::NotFound)
         );
-        let own = rooms.join(at(1), &impostor, slot("page"), None).ready();
-        assert_eq!(
-            own.members.len(),
-            1,
-            "it does not see the first actor's member"
+        // Joining the same slot with the same key is another user's new
+        // participant, not a resume of the first user's.
+        let own = join(&mut rooms, 1, &impostor, "page");
+        assert_ne!(own.participant, mine.participant);
+        assert_ne!(
+            own.tab, mine.tab,
+            "another user's tab is never the same tab"
         );
         assert_eq!(
             rooms.counts(),
             Counts {
-                rooms: 2,
+                rooms: 1,
                 participants: 2
             }
         );
@@ -1576,24 +1755,38 @@ mod tests {
         join(&mut rooms, 0, &one, "a");
         join(&mut rooms, 0, &one, "b");
         assert_eq!(
-            rooms.join(at(0), &one.caller(), slot("c"), None).err(),
+            rooms
+                .join(at(0), &one.caller(), &one.joiner(), slot("c"), None)
+                .err(),
             Some(RoomError::TabFull),
             "a third participant of one tab"
         );
         join(&mut rooms, 0, &two, "a");
         assert_eq!(
-            rooms.join(at(0), &three.caller(), slot("a"), None).err(),
+            rooms
+                .join(at(0), &three.caller(), &three.joiner(), slot("a"), None)
+                .err(),
             Some(RoomError::RoomFull),
             "a fourth participant of the room"
         );
         // A resume is not a new participant, so a full room still resumes.
-        assert!(rooms.join(at(1), &one.caller(), slot("a"), None).is_ok());
+        assert!(
+            rooms
+                .join(at(1), &one.caller(), &one.joiner(), slot("a"), None)
+                .is_ok()
+        );
         let second_room = Tab::new("one").in_artifact('b');
         join(&mut rooms, 0, &second_room, "a");
         let third_room = Tab::new("one").in_artifact('c');
         assert_eq!(
             rooms
-                .join(at(0), &third_room.caller(), slot("a"), None)
+                .join(
+                    at(0),
+                    &third_room.caller(),
+                    &third_room.joiner(),
+                    slot("a"),
+                    None
+                )
                 .err(),
             Some(RoomError::TooManyRooms)
         );
@@ -1607,7 +1800,13 @@ mod tests {
         // Expired rooms free their places: the last renewal was at 1 ms.
         assert!(
             rooms
-                .join(at(15_001), &third_room.caller(), slot("a"), None)
+                .join(
+                    at(15_001),
+                    &third_room.caller(),
+                    &third_room.joiner(),
+                    slot("a"),
+                    None
+                )
                 .is_ok()
         );
         assert_eq!(
@@ -1623,10 +1822,12 @@ mod tests {
         "u-0123456789abcdef0123456789abcdef".parse().ready()
     }
 
-    /// A tab of another actor, in the artifact `digit`.
+    /// A tab of another actor, a member, in the artifact `digit`.
     fn tab_of(actor: ActorId, connection: &str, digit: char) -> Tab {
         Tab {
             actor,
+            label: label("Member"),
+            access: Access::Member(Role::Viewer),
             ..Tab::new(connection).in_artifact(digit)
         }
     }
@@ -1646,13 +1847,25 @@ mod tests {
         let second = tab_of(actor(), "mine", 'c');
         assert_eq!(
             rooms
-                .join(at(0), &second.caller(), slot("page"), None)
+                .join(
+                    at(0),
+                    &second.caller(),
+                    &second.joiner(),
+                    slot("page"),
+                    None
+                )
                 .err(),
             Some(RoomError::TooManyRooms)
         );
         assert!(
             rooms
-                .join(at(0), &theirs.caller(), slot("page"), None)
+                .join(
+                    at(0),
+                    &theirs.caller(),
+                    &theirs.joiner(),
+                    slot("page"),
+                    None
+                )
                 .is_ok()
         );
         assert_eq!(rooms.counts().rooms, 2);
@@ -1670,7 +1883,13 @@ mod tests {
         let second = tab_of(actor(), "mine", 'c');
         assert_eq!(
             rooms
-                .join(at(0), &second.caller(), slot("page"), None)
+                .join(
+                    at(0),
+                    &second.caller(),
+                    &second.joiner(),
+                    slot("page"),
+                    None
+                )
                 .err(),
             Some(RoomError::TooManyRooms)
         );
@@ -1679,14 +1898,20 @@ mod tests {
 
         assert!(
             rooms
-                .join(at(0), &second.caller(), slot("page"), None)
+                .join(
+                    at(0),
+                    &second.caller(),
+                    &second.joiner(),
+                    slot("page"),
+                    None
+                )
                 .is_ok(),
             "a user enabled again must find its places free"
         );
     }
 
     #[test]
-    fn each_actor_counts_its_own_participants_and_epochs() {
+    fn each_room_numbers_its_participants_and_each_actor_its_epochs() {
         let mut rooms = rooms();
         let (mine, theirs) = (
             tab_of(actor(), "mine", 'a'),
@@ -1697,7 +1922,8 @@ mod tests {
         }
         let first = join(&mut rooms, 0, &theirs, "page");
         // Joining again resumes and takes a new epoch for the same actor
-        // only: the other actor's numbers started at 1 and stay its own.
+        // only: the other room's numbers and the other actor's epochs
+        // started at 1 and stay their own.
         assert_eq!(
             (first.participant, first.epoch, first.tab),
             (ParticipantId(1), Epoch(1), TabLabel(1))
@@ -1713,15 +1939,23 @@ mod tests {
     }
 
     #[test]
-    fn leaving_an_actor_removes_its_rooms_and_no_one_elses() {
+    fn leaving_an_actor_removes_its_participants_and_no_one_elses() {
         let mut rooms = rooms();
         let (mine, theirs) = (
             tab_of(actor(), "mine", 'a'),
             tab_of(other_actor(), "theirs", 'a'),
         );
+        let elsewhere = tab_of(actor(), "mine", 'b');
         join(&mut rooms, 0, &mine, "page");
-        join(&mut rooms, 0, &theirs, "page");
-        assert_eq!(rooms.counts().rooms, 2);
+        join(&mut rooms, 0, &elsewhere, "page");
+        let kept = join(&mut rooms, 0, &theirs, "page");
+        assert_eq!(
+            rooms.counts(),
+            Counts {
+                rooms: 2,
+                participants: 3
+            }
+        );
         rooms.leave_actor(&actor());
         assert_eq!(
             rooms.counts(),
@@ -1734,13 +1968,186 @@ mod tests {
             .heartbeat(
                 at(1),
                 &theirs.caller(),
-                ParticipantId(1),
-                Epoch(1),
+                kept.participant,
+                kept.epoch,
                 EventSeq(0),
                 None,
             )
             .ready();
         assert_eq!(view.members.len(), 1);
+    }
+
+    #[test]
+    fn leaving_users_from_one_room_keeps_the_others_and_their_other_rooms() {
+        let mut rooms = rooms();
+        let owner = Tab::new("owner");
+        let member = tab_of(other_actor(), "member", 'a');
+        let elsewhere = tab_of(other_actor(), "member", 'b');
+        let kept = join(&mut rooms, 0, &owner, "page");
+        let gone = join(&mut rooms, 0, &member, "page");
+        join(&mut rooms, 0, &elsewhere, "page");
+        rooms.leave_rooms(&[other_actor()], &owner.artifact);
+        assert_eq!(
+            rooms.counts(),
+            Counts {
+                rooms: 2,
+                participants: 2
+            }
+        );
+        assert_eq!(
+            rooms
+                .heartbeat(
+                    at(1),
+                    &member.caller(),
+                    gone.participant,
+                    gone.epoch,
+                    EventSeq(0),
+                    None
+                )
+                .err(),
+            Some(RoomError::NotFound)
+        );
+        let view = rooms
+            .heartbeat(
+                at(1),
+                &owner.caller(),
+                kept.participant,
+                kept.epoch,
+                EventSeq(0),
+                None,
+            )
+            .ready();
+        assert_eq!(view.members.len(), 1, "the owner stays, alone");
+    }
+
+    #[test]
+    fn one_user_holds_at_most_its_share_of_a_room() {
+        let mut rooms = rooms();
+        let member = other_actor();
+        for tab in ["one", "two"] {
+            for name in ["a", "b"] {
+                join(&mut rooms, 0, &tab_of(member.clone(), tab, 'a'), name);
+            }
+        }
+        let fifth = tab_of(member, "three", 'a');
+        assert_eq!(
+            rooms
+                .join(at(0), &fifth.caller(), &fifth.joiner(), slot("a"), None)
+                .err(),
+            Some(RoomError::UserFull),
+            "a fifth participant of one user, from a new tab"
+        );
+        let another: ActorId = "u-fedcba9876543210fedcba9876543210".parse().ready();
+        join(&mut rooms, 0, &tab_of(another, "four", 'a'), "a");
+        assert_eq!(rooms.counts().participants, 5);
+    }
+
+    #[test]
+    fn members_cannot_take_the_places_kept_for_the_owner() {
+        let mut rooms = rooms();
+        let members: Vec<ActorId> = (0..4)
+            .map(|digit| {
+                format!("u-{}", digit.to_string().repeat(32))
+                    .parse()
+                    .ready()
+            })
+            .collect();
+        for (index, member) in members.iter().take(3).enumerate() {
+            for name in ["a", "b", "c", "d"] {
+                join(
+                    &mut rooms,
+                    0,
+                    &tab_of(member.clone(), &format!("tab-{index}"), 'a'),
+                    name,
+                );
+            }
+        }
+        let late = tab_of(members[3].clone(), "tab-late", 'a');
+        assert_eq!(
+            rooms
+                .join(at(0), &late.caller(), &late.joiner(), slot("a"), None)
+                .err(),
+            Some(RoomError::RoomFull),
+            "twelve members' places are all members may hold"
+        );
+        let owner = Tab::new("owner");
+        for name in ["a", "b", "c", "d"] {
+            join(&mut rooms, 0, &owner, name);
+        }
+        assert_eq!(rooms.counts().participants, 16);
+        let more = Tab::new("owner-two");
+        assert_eq!(
+            rooms
+                .join(at(0), &more.caller(), &more.joiner(), slot("a"), None)
+                .err(),
+            Some(RoomError::RoomFull),
+            "the room still holds sixteen"
+        );
+    }
+
+    #[test]
+    fn a_place_in_anothers_room_counts_against_the_actors_room_cap() {
+        let limits = Limits {
+            max_rooms: 1,
+            ..Limits::STANDARD
+        };
+        let mut rooms = Rooms::new(limits);
+        join(&mut rooms, 0, &Tab::new("owner"), "page");
+        join(&mut rooms, 0, &tab_of(other_actor(), "member", 'b'), "page");
+        let joining = tab_of(other_actor(), "member", 'a');
+        assert_eq!(
+            rooms
+                .join(
+                    at(0),
+                    &joining.caller(),
+                    &joining.joiner(),
+                    slot("page"),
+                    None
+                )
+                .err(),
+            Some(RoomError::TooManyRooms),
+            "a room someone else opened is one more room for the member"
+        );
+        // A second participant in a room the actor is already in is not.
+        join(
+            &mut rooms,
+            0,
+            &tab_of(other_actor(), "member", 'b'),
+            "frame",
+        );
+    }
+
+    #[test]
+    fn a_replaced_connection_cannot_act_in_the_room_made_anew() {
+        let mut rooms = rooms();
+        let tab = Tab::new("tab-one");
+        let first = join(&mut rooms, 0, &tab, "page");
+        rooms
+            .leave(at(1), &tab.caller(), first.participant, first.epoch)
+            .ready();
+        assert_eq!(rooms.counts().rooms, 0);
+        let again = join(&mut rooms, 2, &tab, "page");
+        assert_ne!(
+            again.participant, first.participant,
+            "the room made anew goes on from the numbers it handed out"
+        );
+        assert_ne!(
+            again.epoch, first.epoch,
+            "an epoch is never handed out twice"
+        );
+        assert_eq!(
+            rooms
+                .heartbeat(
+                    at(3),
+                    &tab.caller(),
+                    first.participant,
+                    first.epoch,
+                    EventSeq(0),
+                    None
+                )
+                .err(),
+            Some(RoomError::NotFound)
+        );
     }
 
     #[test]
@@ -1787,6 +2194,7 @@ mod tests {
             .join(
                 at(0),
                 &tab.caller(),
+                &tab.joiner(),
                 slot("page"),
                 Some("editing".parse().ready()),
             )
@@ -1886,13 +2294,12 @@ mod tests {
                 .is_ok()
         );
         // Another actor's tab with the same key is not touched.
-        let other: ActorId = "someone".parse().ready();
-        let theirs = Caller {
-            actor: &other,
-            artifact: &two.artifact,
-            tab: &two.key,
-        };
-        rooms.join(at(1), &theirs, slot("page"), None).ready();
+        join(
+            &mut rooms,
+            1,
+            &tab_of(other_actor(), "tab-two", 'a'),
+            "page",
+        );
         rooms.leave_tab(&actor(), &two.key);
         assert_eq!(
             rooms.counts(),
@@ -1906,17 +2313,22 @@ mod tests {
     #[test]
     fn counters_stop_at_the_largest_safe_number() {
         let mut rooms = rooms();
-        rooms.counters.entry(actor()).or_default().participant = MAX_COUNTER;
         let (one, two) = (Tab::new("tab-one"), Tab::new("tab-two"));
+        join(&mut rooms, 0, &one, "first");
+        if let Some(numbers) = rooms.numbers.get_mut(&one.artifact) {
+            numbers.participants = MAX_COUNTER - 1;
+        }
         let last = join(&mut rooms, 0, &one, "page");
         assert_eq!(last.participant, ParticipantId(MAX_COUNTER));
         assert_eq!(
-            rooms.join(at(0), &two.caller(), slot("page"), None).err(),
+            rooms
+                .join(at(0), &two.caller(), &two.joiner(), slot("page"), None)
+                .err(),
             Some(RoomError::Exhausted)
         );
         assert_eq!(
             rooms.counts().participants,
-            1,
+            2,
             "the refused join added nothing"
         );
     }

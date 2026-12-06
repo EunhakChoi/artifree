@@ -2195,9 +2195,13 @@ pub struct RoomMember {
     /// The member's tab as this room labels tabs; equal numbers mean the
     /// same tab while the tab has a participant in the room.
     pub tab: u64,
-    /// The account the member acts as. Every member of a room acts as the
-    /// artifact's owner today.
+    /// The account the member acts as: the artifact's owner or one of its
+    /// members, who share the artifact's room (decision 0060 rule 12). The
+    /// server sets it from the joining connection, never from a request.
     pub actor: String,
+    /// The label of that account when it joined, as the artifact's access
+    /// list names it, or the account's id when no registry holds a label.
+    pub label: String,
     /// Whether this member is the viewer's own participant.
     pub is_me: bool,
     /// Whether this member is in the viewer's tab. The viewer's own
@@ -2218,6 +2222,11 @@ pub struct RoomEvent {
     pub participant: u64,
     /// The sender's tab, labelled as in [`RoomMember::tab`].
     pub tab: u64,
+    /// The sender's account, as in [`RoomMember::actor`], so an event says
+    /// who sent it even after its sender left.
+    pub actor: String,
+    /// The sender's label, as in [`RoomMember::label`].
+    pub label: String,
     /// Whether the viewer's own participant sent it.
     pub is_me: bool,
     /// Whether it came from the viewer's tab.
