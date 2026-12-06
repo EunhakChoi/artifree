@@ -38,6 +38,7 @@ import { checkRuntimeDataWrites } from './smoke-runtime-data-writes.mjs';
 import { checkRuntimeDataChanges } from './smoke-runtime-data-changes.mjs';
 import { checkRuntimeAdoption } from './smoke-runtime-adoption.mjs';
 import { checkRuntime } from './smoke-runtime.mjs';
+import { checkSharing } from './smoke-sharing.mjs';
 import { checkSource } from './smoke-source.mjs';
 import { checkStaticDefault } from './smoke-static-default.mjs';
 import { checkTrash } from './smoke-trash.mjs';
@@ -391,6 +392,12 @@ try {
       server: api,
       checkAccessibility,
     });
+    const sharing = await checkSharing({
+      browser,
+      origin,
+      server: api,
+      checkAccessibility,
+    });
     const staticDefault = await checkStaticDefault({
       browser,
       binary: serverBinary,
@@ -581,6 +588,7 @@ try {
       runtimeDataWrites,
       runtimeDataChanges,
       runtimeAdoption,
+      sharing,
       staticDefault,
       handoff,
       artifactConsole,

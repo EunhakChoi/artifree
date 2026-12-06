@@ -101,6 +101,11 @@ interface HistoryPanelProps {
   restore: Restore;
   /** Why a source write prepared against a revision would wait. */
   wait: (revision: number) => Wait | undefined;
+  /**
+   * Whether the caller's role may commit source, which a restore does
+   * (decision 0060 rule 3). Comparing is open to every role.
+   */
+  mayRestore: boolean;
 }
 
 /**
@@ -167,7 +172,9 @@ export function HistoryPanel(props: HistoryPanelProps) {
             ))}
           </NativeSelect>
         </Field>
-        <RestoreDialog {...props} revision={earlier.revision} />
+        {props.mayRestore ? (
+          <RestoreDialog {...props} revision={earlier.revision} />
+        ) : null}
       </div>
       <p className="text-sm">
         {changes.length === 0

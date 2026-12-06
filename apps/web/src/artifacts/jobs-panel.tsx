@@ -55,6 +55,11 @@ export interface JobsPanelProps {
    * whose answer is lost can still be retried (rule 14).
    */
   readonly stale: boolean;
+  /**
+   * Whether the caller's role may ask for a verification or a build (decision
+   * 0060 rule 3). Every role lists and cancels its own jobs.
+   */
+  readonly mayAsk: boolean;
 }
 
 /**
@@ -73,6 +78,7 @@ export function JobsPanel({
   connected,
   resets,
   stale,
+  mayAsk,
 }: JobsPanelProps) {
   // The first mount makes the driver and hands it to the page, so a later mount
   // reuses it (rule 14). The workspace keys the artifact's detail by its id, so
@@ -129,26 +135,35 @@ export function JobsPanel({
   const jobs = rows?.jobs;
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={verify.status === 'sending' || verify.status === 'unknown'}
-          onClick={() => driver.verify(revision)}
-        >
-          Verify revision {revision}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={build.status === 'sending' || build.status === 'unknown'}
-          onClick={() => driver.build(revision)}
-        >
-          Build revision {revision}
-        </Button>
-      </div>
+      {mayAsk ? (
+        <div className="flex flex-wrap items-start gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={
+              verify.status === 'sending' || verify.status === 'unknown'
+            }
+            onClick={() => driver.verify(revision)}
+          >
+            Verify revision {revision}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={build.status === 'sending' || build.status === 'unknown'}
+            onClick={() => driver.build(revision)}
+          >
+            Build revision {revision}
+          </Button>
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Only the owner and editors ask for verifications and builds. Your own
+          jobs are listed here.
+        </p>
+      )}
       <PressOutcome
         press={verify}
         sending="Asking for a verification…"

@@ -109,6 +109,9 @@ type Allowance =
 
 const ALL: Allowance = { level: 'all' };
 
+/** Why a role that may not commit source cannot edit it (decision 0060). */
+const READ_ONLY = 'Your role lets you read the source, not change it.';
+
 /** What a change to the draft touches. */
 type Kind = 'text' | 'paths';
 
@@ -135,6 +138,12 @@ interface SourcePanelProps {
   inTrash: boolean;
   /** Where the draft is kept in the browser, and the one it continues. */
   keeping: Keeping;
+  /**
+   * Whether the caller's role may commit source (decision 0060 rule 3). A
+   * viewer reads the source; a draft kept from before can still be
+   * discarded.
+   */
+  mayCommit: boolean;
 }
 
 type SaveState =
@@ -171,6 +180,7 @@ export function SourcePanel({
   reloading,
   inTrash,
   keeping,
+  mayCommit,
 }: SourcePanelProps) {
   const { artifact, revisions } = read;
   const { start } = keeping;
@@ -240,11 +250,13 @@ export function SourcePanel({
       ? { level: 'none', why: 'A save of this draft is in progress.' }
       : reloading
         ? { level: 'none', why: 'A newer revision is loading.' }
-        : replaced
-          ? { level: 'text', why: stale }
-          : inTrash
-            ? { level: 'text', why: 'The artifact is in the trash.' }
-            : ALL;
+        : !mayCommit
+          ? { level: 'none', why: READ_ONLY }
+          : replaced
+            ? { level: 'text', why: stale }
+            : inTrash
+              ? { level: 'text', why: 'The artifact is in the trash.' }
+              : ALL;
   // A file of the base revision is read unless the server refuses every
   // read (0014) or the number may name other content (0011, 0018).
   const unreadable = replaced
@@ -728,25 +740,39 @@ export function SourcePanel({
         </Alert>
       ) : null}
       <FieldGroup>
-        <FieldDescription>
-          Saving commits every change as revision {made + 1} only if revision{' '}
-          {made} is still current.
-          {changed
-            ? ' Save or discard your changes to switch artifacts.'
-            : null}
-        </FieldDescription>
+        {mayCommit ? (
+          <FieldDescription>
+            Saving commits every change as revision {made + 1} only if revision{' '}
+            {made} is still current.
+            {changed
+              ? ' Save or discard your changes to switch artifacts.'
+              : null}
+          </FieldDescription>
+        ) : (
+          <FieldDescription>
+            {READ_ONLY} The owner and editors save revisions.
+            {changed
+              ? ' A draft kept from before cannot be saved; discard it to switch artifacts.'
+              : null}
+          </FieldDescription>
+        )}
         <Field orientation="horizontal" className="flex-wrap">
-          <Button
-            type="button"
-            disabled={!changed || !free || found.length > 0}
-            onClick={() => void commit(made)}
-          >
-            <SaveIcon data-icon="inline-start" aria-hidden="true" />
-            {saving ? 'Saving…' : 'Save revision'}
-          </Button>
+          {mayCommit ? (
+            <Button
+              type="button"
+              disabled={!changed || !free || found.length > 0}
+              onClick={() => void commit(made)}
+            >
+              <SaveIcon data-icon="inline-start" aria-hidden="true" />
+              {saving ? 'Saving…' : 'Save revision'}
+            </Button>
+          ) : null}
           {/* In the trash, discarding is the way out: the latest revision
-              cannot be read there. */}
-          {changed && allowance.level !== 'none' && (!outdated || inTrash) ? (
+              cannot be read there. A viewer's kept draft can only be
+              discarded. */}
+          {changed &&
+          (allowance.level !== 'none' || !mayCommit) &&
+          (!outdated || inTrash || !mayCommit) ? (
             <Button
               type="button"
               variant="outline"

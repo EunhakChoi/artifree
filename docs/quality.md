@@ -613,6 +613,15 @@ rate_limited` with `Retry-After`; a refused create whose key later commits
   nor says what it did; a recovery answered after the page left the trash
   keeps a draft written meanwhile. The dialog, the trash, and the draft
   notice are checked for accessibility.
+- `scripts/smoke-sharing.mjs`, with an owner page and a member page in their
+  own browser contexts (decision 0060, S02h): the member's page names its
+  user id and an empty "Shared with me" view; the owner shares the artifact
+  from its Sharing tab as a viewer; the member's page finds it under "Shared
+  with me" with its role and owner and offers no pin, rename, move to the
+  trash, save or verification, and a read-only member list; the owner's
+  change to editor reaches the member's open page, which then offers a
+  rename but no move to the trash; the owner's revocation takes it out of
+  the member's list. Both Sharing tabs are checked for accessibility.
 
 Important new behavior needs rejection and boundary tests and an observed
 failure when its implementation is intentionally broken. Restore every mutation

@@ -1,6 +1,6 @@
 /**
- * What the artifact list shows (decisions 0009 and 0014). Plain code
- * without React, so the rules are tested on their own.
+ * What the artifact list shows (decisions 0009, 0014 and 0060 rule 7). Plain
+ * code without React, so the rules are tested on their own.
  */
 import type { ListSort } from '@artifree/contracts';
 
@@ -15,6 +15,11 @@ export interface ListQuery {
   readonly pinned: boolean | undefined;
   /** The trash instead of the artifacts outside it. */
   readonly deleted: boolean;
+  /**
+   * Only the artifacts others shared with the caller, instead of those and
+   * the caller's own. The trash holds only the caller's own.
+   */
+  readonly shared: boolean;
 }
 
 export const ALL_ARTIFACTS: ListQuery = {
@@ -22,17 +27,21 @@ export const ALL_ARTIFACTS: ListQuery = {
   sort: 'updated',
   pinned: undefined,
   deleted: false,
+  shared: false,
 };
 
 /**
- * Whether `query` shows less than every artifact the workspace lists outside
- * the trash. The workspace lists only the caller's own artifacts
- * (`access=owned`, see `readArtifacts`), so "every artifact" is every one
- * the caller owns; S02h, which lists shared ones too, must count that filter
- * here before an unfiltered list may close what it lacks.
+ * Whether `query` shows less than every artifact the caller can reach outside
+ * the trash: its own and those shared with it (decision 0060 rule 7). Only an
+ * unfiltered list may close an open artifact it lacks.
  */
 export function isFiltered(query: ListQuery): boolean {
-  return query.search !== '' || query.pinned !== undefined || query.deleted;
+  return (
+    query.search !== '' ||
+    query.pinned !== undefined ||
+    query.deleted ||
+    query.shared
+  );
 }
 
 /** A query's identity, for request keys. */
@@ -42,15 +51,20 @@ export function queryKey(query: ListQuery): string {
     query.sort,
     query.pinned ?? null,
     query.deleted,
+    query.shared,
   ]);
 }
 
-/** The choices of the list's "Show" field. The trash has no pin filter. */
+/**
+ * The choices of the list's "Show" field. The trash and the shared view have
+ * no pin filter, and the trash holds only the caller's own artifacts.
+ */
 const VIEWS = {
-  all: { pinned: undefined, deleted: false },
-  pinned: { pinned: true, deleted: false },
-  unpinned: { pinned: false, deleted: false },
-  trash: { pinned: undefined, deleted: true },
+  all: { pinned: undefined, deleted: false, shared: false },
+  pinned: { pinned: true, deleted: false, shared: false },
+  unpinned: { pinned: false, deleted: false, shared: false },
+  shared: { pinned: undefined, deleted: false, shared: true },
+  trash: { pinned: undefined, deleted: true, shared: false },
 } as const;
 
 export type View = keyof typeof VIEWS;
@@ -62,6 +76,7 @@ export function isView(value: string): value is View {
 /** The view `query` shows. */
 export function viewOf(query: ListQuery): View {
   if (query.deleted) return 'trash';
+  if (query.shared) return 'shared';
   if (query.pinned === undefined) return 'all';
   return query.pinned ? 'pinned' : 'unpinned';
 }

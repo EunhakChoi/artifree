@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import type { ReactNode } from 'react';
 import { PinIcon } from 'lucide-react';
 import type { ArtifreeClient } from '@artifree/client';
-import type { Artifact, ListSort } from '@artifree/contracts';
+import type { Artifact, ListSort, MemberRole } from '@artifree/contracts';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/native-select';
 import { inView, isView, viewOf } from './list-query';
 import type { ListQuery } from './list-query';
+import { memberRole, roleName } from './role-offers';
 
 /** The most one list request returns (decision 0008). */
 const REQUEST_LIMIT = 500;
@@ -46,10 +47,10 @@ export async function readArtifacts(
         sort: query.sort,
         pinned: query.pinned ?? null,
         deleted: query.deleted,
-        // The workspace offers an owner's actions on every row, so it lists
-        // the caller's own artifacts until it shows roles (decision 0060,
-        // S02h).
-        access: 'owned',
+        // Without a filter the list holds the caller's own artifacts and,
+        // outside the trash, those shared with it (decision 0060 rule 7);
+        // the page offers each only what the caller's role allows.
+        access: query.shared ? 'shared' : null,
         limit: Math.min(REQUEST_LIMIT, count - artifacts.length),
         page_token: token ?? null,
       },
@@ -136,6 +137,9 @@ export function ListControls({
             <NativeSelectOption value="all">All</NativeSelectOption>
             <NativeSelectOption value="pinned">Pinned</NativeSelectOption>
             <NativeSelectOption value="unpinned">Not pinned</NativeSelectOption>
+            <NativeSelectOption value="shared">
+              Shared with me
+            </NativeSelectOption>
             <NativeSelectOption value="trash" disabled={trashLocked}>
               Trash
             </NativeSelectOption>
@@ -184,6 +188,12 @@ export function ArtifactNav({
         >
           <span className="truncate">{artifact.title}</span>
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            {/* Another user's artifact says whose it is and the caller's
+                role in it (decision 0060 rule 7). */}
+            <SharedBy
+              role={memberRole(artifact.role)}
+              owner={artifact.owner?.label}
+            />
             {artifact.pinned ? (
               <>
                 <PinIcon aria-hidden="true" />
@@ -200,5 +210,26 @@ export function ArtifactNav({
         </Button>
       )}
     </nav>
+  );
+}
+
+/**
+ * Whose artifact another user's row is, and the caller's role in it
+ * (decision 0060 rule 7). Nothing for the caller's own artifact.
+ */
+function SharedBy({
+  role,
+  owner,
+}: {
+  role: MemberRole | undefined;
+  owner: string | undefined;
+}) {
+  if (role === undefined) return null;
+  return (
+    <span>
+      {roleName(role)}
+      {owner === undefined ? null : `, shared by ${owner}`}
+      <span className="sr-only">,</span>
+    </span>
   );
 }
