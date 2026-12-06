@@ -105,6 +105,19 @@ schema. S02 implements it, possibly in several pull requests.
    available and is never granted; asking for it is not an error, and every
    runtime call checks the current role again (0020 rule 4).
 
+   > **Amendment, 2026-12-07 (shared-space writes in frames).** A write to the
+   > shared space is not a capability of its own. The `data.*` and `assets.*`
+   > capabilities are granted per artifact, as above, and a frame call that
+   > names the shared space (rule 10) uses the same grant as one that names
+   > the caller's own space. A shared write is allowed only while the head
+   > declares the space and the caller's current role is a writer the
+   > declaration names. The server checks this on every such call, before it
+   > reads the call's arguments (rule 4), and again where the write commits
+   > (rule 5). A role that may not write the shared space is therefore never
+   > able to write it, whatever the user granted the frame. The consent the
+   > workspace asks for `data.write` and `assets.write` says that the grant
+   > also reaches a shared space the artifact declares.
+
 4. **Refusals.** A user who is neither owner nor member, and every user while
    the artifact is in the trash except its owner, gets the answer an unknown
    name gets (0036 item 6, unchanged): `404`, the same body. A member who asks
@@ -188,9 +201,10 @@ schema. S02 implements it, possibly in several pull requests.
     (rule 5), so a write never lands under a policy the head no longer has:
     removing it from
     the head makes the shared space unreachable (`404` on its routes) but keeps
-    it, and declaring it again reaches it again. Routes and capabilities name
-    the shared space explicitly (for example `space=shared`); nothing reaches it
-    by default. An artifact with no members still has the space if it declares
+    it, and declaring it again reaches it again. Routes, MCP tools and runtime
+    calls name the shared space explicitly (for example `space=shared`, or a
+    frame call's `space: 'shared'`); nothing reaches it by default, and a
+    capability reaches it only as rule 3's amendment says. An artifact with no members still has the space if it declares
     it; its owner is then its only reader.
 11. **Builds belong to the artifact.** A build is keyed by artifact, revision
     and profile, so a build published by any member's job is the artifact's
@@ -242,11 +256,17 @@ schema. S02 implements it, possibly in several pull requests.
     artifact's (rule 11).
     **A role change from editor to viewer** removes less: on each of the
     user's runtime connections, the artifact's grants of capabilities a viewer
-    is not granted (rule 3: `source.write`, and shared-space writes when the
-    declaration is `editors`); and the user's queued jobs on the artifact,
-    since a viewer may not enqueue. Tickets, views, room participation,
-    handoffs and the other grants stay. A role change from viewer to editor
-    removes nothing.
+    is not granted (rule 3: `source.write`); and the user's queued jobs on the
+    artifact, since a viewer may not enqueue. Tickets, views, room
+    participation, handoffs and the other grants stay. Shared-space writes have
+    no grant to remove (rule 3's amendment): when the declaration is
+    `editors`, the role check of each call refuses them from the first call
+    after the change, from every open frame, while the frame's reads and its
+    writes to the user's own space go on. A role change from viewer to editor
+    removes nothing, and gives back shared writes under `editors` through the
+    `data.write` and `assets.write` grants the user still holds, without asking
+    again: the grant is the user's consent for the frame, and the role is the
+    owner's decision about the user, and each is checked on its own.
 16. **Registering after a revocation is closed by confirming after.** Each
     (artifact, user) that was ever a member has an `access_generation`, raised
     in the same statement that grants, changes the role of, or revokes the
