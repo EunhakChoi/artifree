@@ -9,6 +9,7 @@ import {
   defineCall,
   isCount,
   ok,
+  namedSpace,
   spaceOf,
 } from './call';
 
@@ -171,7 +172,7 @@ export const DATA_CALLS = [
         value: call.value,
         baseDataVersion: call.baseDataVersion,
         retryId: call.retryId,
-        space: call.space,
+        ...namedSpace(call),
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.setRuntimeData(frame, view, input, signal),
@@ -202,7 +203,7 @@ export const DATA_CALLS = [
         patch: call.patch,
         baseDataVersion: call.baseDataVersion,
         retryId: call.retryId,
-        space: call.space,
+        ...namedSpace(call),
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.updateRuntimeData(frame, view, input, signal),
@@ -227,7 +228,7 @@ export const DATA_CALLS = [
         path: call.path,
         baseDataVersion: call.baseDataVersion,
         retryId: call.retryId,
-        space: call.space,
+        ...namedSpace(call),
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.removeRuntimeData(frame, view, input, signal),

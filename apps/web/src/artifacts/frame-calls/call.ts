@@ -79,6 +79,17 @@ export function spaceOf(
 }
 
 /**
+ * The space member a parsed call passes on to the client: none for the
+ * caller's own space, so an own call passes exactly what it passed before the
+ * shared space existed.
+ */
+export function namedSpace(call: { readonly space?: 'shared' }): {
+  readonly space?: 'shared';
+} {
+  return call.space === undefined ? {} : { space: call.space };
+}
+
+/**
  * What a media type spelling looks like: `type/subtype` in lowercase letters,
  * digits and the punctuation RFC 6838 allows in a name. Only the client knows
  * which types an asset may have; this keeps the frame's value a spelling. It

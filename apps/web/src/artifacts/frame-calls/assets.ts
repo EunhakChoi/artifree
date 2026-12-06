@@ -10,6 +10,7 @@ import {
   defineCall,
   isCount,
   ok,
+  namedSpace,
   spaceOf,
 } from './call';
 import { download } from './download';
@@ -65,7 +66,7 @@ export const ASSET_CALLS = [
         assetId: call.assetId,
         offset: call.offset,
         length: call.length,
-        space: call.space,
+        ...namedSpace(call),
       };
       const part = await client.runtimeCall(view, (source, frame) =>
         source.readRuntimeAsset(frame, view, request, signal),
@@ -119,7 +120,7 @@ export const ASSET_CALLS = [
         baseAssetVersion: call.baseAssetVersion,
         contentType: call.contentType,
         bytes: new Uint8Array(call.bytes.slice(0)),
-        space: call.space,
+        ...namedSpace(call),
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.uploadRuntimeAsset(frame, view, input, signal),
@@ -163,7 +164,7 @@ export const ASSET_CALLS = [
         assetId: call.assetId,
         retryId: call.retryId,
         baseAssetVersion: call.baseAssetVersion,
-        space: call.space,
+        ...namedSpace(call),
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.deleteRuntimeAsset(frame, view, input, signal),
