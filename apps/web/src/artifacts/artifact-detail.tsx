@@ -298,7 +298,7 @@ export function ArtifactDetail({
             )}
             {inTrash ? null : (
               <>
-                {offers.metadata || offers.trash ? (
+                {offers.metadata ? (
                   <MetadataActions
                     client={client}
                     artifact={artifact}
@@ -310,7 +310,7 @@ export function ArtifactDetail({
                     onConflict={reload}
                     unsaved={unsaved}
                     assetsPending={assetsPending}
-                    offers={offers}
+                    mayTrash={offers.trash}
                   />
                 ) : null}
                 <DuplicateDialog

@@ -25,7 +25,6 @@ import {
 import type { WriteGate } from './conditional-write';
 import { prepare } from './write-gate';
 import type { Wait } from './write-gate';
-import type { Offers } from './role-offers';
 
 const CHANGED = 'The title or pin';
 
@@ -77,10 +76,12 @@ interface MetadataActionsProps {
    */
   assetsPending: boolean;
   /**
-   * Which of the actions the caller's role allows (decision 0060 rule 3):
-   * pin and rename for the owner and editors, the trash for the owner.
+   * Whether the caller's role may move the artifact to the trash: the
+   * owner's alone (decision 0060 rule 3). Pin and rename are always offered,
+   * since the page shows these actions only to a role that may change the
+   * metadata, which includes every role that may use the trash.
    */
-  offers: Pick<Offers, 'metadata' | 'trash'>;
+  mayTrash: boolean;
 }
 
 /**
@@ -107,34 +108,29 @@ export function MetadataActions(props: MetadataActionsProps) {
     pin.state.base !== version
       ? { status: 'idle' as const }
       : pin.state;
-  const { offers } = props;
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap justify-end gap-2">
-        {offers.metadata ? (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-pressed={artifact.pinned}
-              disabled={waiting !== undefined}
-              onClick={() =>
-                void pin.write({
-                  base_metadata_revision: version,
-                  pinned: !artifact.pinned,
-                })
-              }
-            >
-              <PinIcon data-icon="inline-start" aria-hidden="true" />
-              Pin
-            </Button>
-            <RenameDialog {...props} />
-          </>
-        ) : null}
-        {offers.trash ? <TrashDialog {...props} /> : null}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={artifact.pinned}
+          disabled={waiting !== undefined}
+          onClick={() =>
+            void pin.write({
+              base_metadata_revision: version,
+              pinned: !artifact.pinned,
+            })
+          }
+        >
+          <PinIcon data-icon="inline-start" aria-hidden="true" />
+          Pin
+        </Button>
+        <RenameDialog {...props} />
+        {props.mayTrash ? <TrashDialog {...props} /> : null}
       </div>
-      {!offers.trash ? null : props.unsaved ? (
+      {!props.mayTrash ? null : props.unsaved ? (
         <p id="trash-locked" className="text-xs text-muted-foreground">
           Save or discard your changes to move this artifact to the trash.
         </p>
