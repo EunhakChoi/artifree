@@ -99,24 +99,38 @@ schema. S02 implements it, possibly in several pull requests.
    artifact are open to every role. Of the runtime capabilities (0020),
    `source.write` is granted only to owner and editors; `metadata.read`,
    `source.read`, `source.download` and the `data.*` and `assets.*`
-   capabilities on the caller's own space are granted to every role; on the
-   shared space reads are granted to every role and writes as rule 10's
-   declaration says. A capability the role does not allow is shown as not
-   available and is never granted; asking for it is not an error, and every
-   runtime call checks the current role again (0020 rule 4).
+   capabilities are granted to every role. A capability the role does not
+   allow is shown as not available and is never granted; asking for it is not
+   an error, and every runtime call checks the current role again (0020 rule
+   4). The `data.*` and `assets.*` grants reach the caller's own space and,
+   through calls that name it (rule 10), the shared space: reads for every
+   role, and writes only as the amendment below says.
 
-   > **Amendment, 2026-12-07 (shared-space writes in frames).** A write to the
-   > shared space is not a capability of its own. The `data.*` and `assets.*`
-   > capabilities are granted per artifact, as above, and a frame call that
-   > names the shared space (rule 10) uses the same grant as one that names
-   > the caller's own space. A shared write is allowed only while the head
-   > declares the space and the caller's current role is a writer the
-   > declaration names. The server checks this on every such call, before it
-   > reads the call's arguments (rule 4), and again where the write commits
-   > (rule 5). A role that may not write the shared space is therefore never
-   > able to write it, whatever the user granted the frame. The consent the
-   > workspace asks for `data.write` and `assets.write` says that the grant
-   > also reaches a shared space the artifact declares.
+   > **Amendment, 2026-12-07 (shared-space writes in frames; S02f3's design,
+   > not implemented until S02f3).** A write to the shared space is not a
+   > capability of its own, and so is never shown, granted or removed apart
+   > from `data.write` and `assets.write`. A frame call that names the shared
+   > space uses the same grant as one that names the caller's own space. Such
+   > a write is allowed only while the head declares the space and the caller
+   > is the artifact's owner or holds a role the declaration lets write
+   > (`editors`: editors; `members`: every member). The server checks this on
+   > every call that names the shared space, once the call has named it and
+   > before it reads the call's payload (path, value, patch, retry identity,
+   > base version or bytes), so a refused writer learns nothing from how the
+   > payload would have been judged (rule 4); it checks again where the write
+   > commits (rule 5). A role that may not write the shared space therefore
+   > never writes it, whatever the user granted the frame, and a call that
+   > names the caller's own space is judged as before.
+   >
+   > A grant of `data.read` and `data.write` (or of `assets.read` and
+   > `assets.write`) thus lets a frame copy what it reads of the user's own
+   > space into the shared space, where every member can read it. That is no
+   > new exposure: a frame holding a read grant can already send what it reads
+   > anywhere, since a preview is not isolated from the network (0003), and the
+   > consent for the read grants says so. The consent the workspace asks for
+   > `data.read`, `data.write`, `assets.read` and `assets.write` says that the
+   > grant also reaches a shared space the artifact declares, for writes when
+   > the user's role may write it, now or after a role change (rule 15).
 
 4. **Refusals.** A user who is neither owner nor member, and every user while
    the artifact is in the trash except its owner, gets the answer an unknown
@@ -265,8 +279,13 @@ schema. S02 implements it, possibly in several pull requests.
     writes to the user's own space go on. A role change from viewer to editor
     removes nothing, and gives back shared writes under `editors` through the
     `data.write` and `assets.write` grants the user still holds, without asking
-    again: the grant is the user's consent for the frame, and the role is the
-    owner's decision about the user, and each is checked on its own.
+    again: the grant is the user's consent for the frame, given with the
+    consent text of rule 3's amendment that names writes "now or after a role
+    change", and the role is the owner's decision about the user; each is
+    checked on its own. `source.write` differs because it is a capability a
+    viewer is never granted: the downgrade removes its grant, and an upgrade
+    needs the user to grant it again. `data.write` and `assets.write` are
+    granted to every role, so a downgrade has no grant of them to remove.
 16. **Registering after a revocation is closed by confirming after.** Each
     (artifact, user) that was ever a member has an `access_generation`, raised
     in the same statement that grants, changes the role of, or revokes the
@@ -315,6 +334,12 @@ S02 is complete only with behavioural tests, proven by mutation, for:
 - key replay after revocation and after downgrade;
 - a write held past a revoke, a downgrade and a change of the shared space's
   declaration committing nothing (rule 5);
+- frame calls that name the shared space (rule 3's amendment): every role's
+  frame reads it; a viewer's frame write under `editors` refused with `403`
+  before its payload is judged, and allowed under `members`; in an open frame,
+  a downgrade under `editors` refusing the next shared write while reads and
+  own-space writes go on, and an upgrade allowing it again; a call without the
+  space naming the caller's own space as before;
 - the web workspace: the owner shares, changes a role and revokes from the
   artifact's page; a member sees the artifact under a shared filter with
   their role, and the page offers only what the role allows; in Chromium and
@@ -535,8 +560,9 @@ they hold authenticates while they are disabled (S01). Behavioural tests
 owner, an editor and a viewer, and
 `a_downgraded_editors_view_reports_only_what_a_viewer_is_offered`, in
 `runtime_tests.rs`, and a unit test in `runtime_policy.rs`) fail when each
-guard is broken. Not in S02d4: the shared space's write capabilities as
-rule 10 declares them (S02f).
+guard is broken. Not in S02d4: frame writes to the shared space, which have
+no capability of their own and are checked per call (rule 3's amendment,
+S02f3).
 
 **S02e1 (implemented).** The reads of rule 6. `GET /v1/me` answers the caller's id and label to every authenticated caller, an agent token of the owner profile included; it names no artifact. `GET /v1/artifacts/{id}/access` answers the owner (id and label), the members ordered by user id (id, label, role) and the `access_version`, through `ArtifactService::access`, which checks the caller's access as every read does (rule 4): a user who is neither owner nor member, and a member while the artifact is in the trash, gets the `404` of an unknown artifact; the owner reads it in the trash too. Access is checked again against the list, which the store reads in one snapshot with whether the artifact is in the trash, so a member revoked, or an artifact moved to the trash, between the first check and the read is not found rather than shown the list. Each member carries `disabled`, which is rule 18's mark in the owner's answer and `null` in a member's, so a member learns no more about another member than rule 8 allows. The store reads the labels with the list, in one transaction; an owner whom no registry holds, which 0036 lets a database name, is listed under its id. The core decides what each caller is told, so every adapter shows the same. Contract 0.35.0 adds `Me`, `ArtifactAccess` and the wire `MemberRole`; the TypeScript client gains `readMe` and `readAccess`, and the CLI `artifree me` and `artifree artifact access list <id> [--json]`. The isolation table of `multi_user.rs` walks the access route as another user. Behavioural tests (`crates/artifree-server/tests/access_reads.rs`, `the_access_list_is_checked_again_against_its_own_snapshot` in the core, `the_list_names_the_owner_and_whether_the_artifact_is_in_the_trash` in `crates/artifree-providers/tests/access.rs`, and `scripts/tests/access-reads.test.mjs` for the client's parsers and the CLI) fail when each guard is broken. Not in S02e1: the routes that grant, change or revoke a role, and what a revocation or a downgrade removes from memory (S02e2); listings with the caller's role, and the role in MCP read tools (S02e3).
 
