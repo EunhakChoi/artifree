@@ -39,9 +39,9 @@ const PNG_BASE64 =
 const PNG = Buffer.from(PNG_BASE64, 'base64');
 // The warnings beside the two controls, as the workspace shows them.
 const READ_WARNING =
-  "Allowing this gives the app the bytes of your uploaded files for this artifact and, if the artifact declares a shared space, of the shared uploaded files every member sees. The preview is not isolated from the network, so the app could send those bytes elsewhere. Allowing access does not make the files safe to run.";
+  'Allowing this gives the app the bytes of your uploaded files for this artifact and, if the artifact declares a shared space, of the shared uploaded files every member sees. The preview is not isolated from the network, so the app could send those bytes elsewhere. Allowing access does not make the files safe to run.';
 const WRITE_WARNING =
-  "Allowing this lets the app add files to your uploaded files for this artifact and delete any of them, including files you uploaded, without asking you again until you revoke it or the artifact's source changes. If the artifact declares a shared space your role may write, the app can do the same to the shared uploaded files every member sees, including files others uploaded. Deleted files cannot be restored. Added files count toward your upload limits and are checked by type, which does not make them safe to run.";
+  "Allowing this lets the app add files to your uploaded files for this artifact and delete any of them, including files you uploaded, without asking you again until you revoke it or the artifact's source changes. If the artifact declares a shared space and your role may write it, now or after a role change, the app can do the same to the shared uploaded files every member sees, including files others uploaded. Deleted files cannot be restored. Added files count toward your upload limits and are checked by type, which does not make them safe to run.";
 // Both capabilities are declared, so each one has its own control.
 const manifest = JSON.stringify({
   sdk: 'artifree.app.v1',

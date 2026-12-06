@@ -44,7 +44,7 @@ const CAPABILITY_CONTROLS = [
     // uploaded bytes, and those of a declared shared space, and preview
     // network isolation is still absent (decisions 0045 rule 12, 0060 rule 3).
     warning:
-      "Allowing this gives the app the bytes of your uploaded files for this artifact and, if the artifact declares a shared space, of the shared uploaded files every member sees. The preview is not isolated from the network, so the app could send those bytes elsewhere. Allowing access does not make the files safe to run.",
+      'Allowing this gives the app the bytes of your uploaded files for this artifact and, if the artifact declares a shared space, of the shared uploaded files every member sees. The preview is not isolated from the network, so the app could send those bytes elsewhere. Allowing access does not make the files safe to run.',
   },
   {
     name: 'assets.write',
@@ -55,7 +55,7 @@ const CAPABILITY_CONTROLS = [
     // without asking again, and a deletion cannot be undone (decisions 0045
     // and 0060 rule 3).
     warning:
-      "Allowing this lets the app add files to your uploaded files for this artifact and delete any of them, including files you uploaded, without asking you again until you revoke it or the artifact's source changes. If the artifact declares a shared space your role may write, the app can do the same to the shared uploaded files every member sees, including files others uploaded. Deleted files cannot be restored. Added files count toward your upload limits and are checked by type, which does not make them safe to run.",
+      "Allowing this lets the app add files to your uploaded files for this artifact and delete any of them, including files you uploaded, without asking you again until you revoke it or the artifact's source changes. If the artifact declares a shared space and your role may write it, now or after a role change, the app can do the same to the shared uploaded files every member sees, including files others uploaded. Deleted files cannot be restored. Added files count toward your upload limits and are checked by type, which does not make them safe to run.",
   },
   {
     name: 'assets.download',
@@ -85,7 +85,7 @@ const CAPABILITY_CONTROLS = [
     // learns whether a value was already stored (decisions 0053 rules 1 and
     // 3, 0060 rule 3).
     warning:
-      "Allowing this lets the app replace and remove the application data saved for you in this artifact and, if the artifact declares a shared space your role may write, the shared data every member sees, without asking you again, until you revoke it or the artifact's source changes. Changes cannot be undone. Agents of everyone who can read the data can read what the app saves, and the app can tell whether something it writes was already saved.",
+      "Allowing this lets the app replace and remove the application data saved for you in this artifact and, if the artifact declares a shared space and your role may write it, now or after a role change, the shared data every member sees, without asking you again, until you revoke it or the artifact's source changes. Changes cannot be undone. Agents of everyone who can read the data can read what the app saves, and the app can tell whether something it writes was already saved.",
   },
 ] as const;
 

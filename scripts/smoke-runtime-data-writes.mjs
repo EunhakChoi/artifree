@@ -37,7 +37,7 @@ const ALLOW_WRITE = 'Allow app data changes';
 const ALLOW_READ = 'Allow app data reading';
 // The warning the workspace shows beside the change control (decision 0053, rule 3).
 const WRITE_WARNING =
-  "Allowing this lets the app replace and remove the application data saved for you in this artifact and, if the artifact declares a shared space your role may write, the shared data every member sees, without asking you again, until you revoke it or the artifact's source changes. Changes cannot be undone. Agents of everyone who can read the data can read what the app saves, and the app can tell whether something it writes was already saved.";
+  "Allowing this lets the app replace and remove the application data saved for you in this artifact and, if the artifact declares a shared space and your role may write it, now or after a role change, the shared data every member sees, without asking you again, until you revoke it or the artifact's source changes. Changes cannot be undone. Agents of everyone who can read the data can read what the app saves, and the app can tell whether something it writes was already saved.";
 // The manifest's capabilities as the workspace lists them, in name order.
 const DECLARED = 'data.read, data.write';
 const PROBE_HEADING = 'Application data writes probe';

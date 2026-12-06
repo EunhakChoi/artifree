@@ -837,9 +837,10 @@ fn a_frames_shared_space_follows_the_heads_declaration() -> Result<(), Box<dyn E
 /// Decision 0060 rules 3 and 15: an editor downgraded to viewer under
 /// `"shared": "editors"` keeps its open frame and its `data.write` grant, but
 /// that frame's next shared write is refused at once; its own space stays
-/// writable.
+/// writable, and an upgrade back allows shared writes again.
 #[test]
-fn a_downgrade_refuses_an_open_frames_next_shared_write() -> Result<(), Box<dyn Error>> {
+fn a_downgrade_refuses_an_open_frames_next_shared_write_and_an_upgrade_allows_it()
+-> Result<(), Box<dyn Error>> {
     let directory = TestDirectory::new()?;
     let state = test_state(&directory)?;
     on_one_blocking_thread(async {
@@ -884,6 +885,15 @@ fn a_downgrade_refuses_an_open_frames_next_shared_write() -> Result<(), Box<dyn 
             stored(&state, &people.owner, &artifact, Space::Shared).await?,
             (1, Some(WRITTEN.into()))
         );
+        // The upgrade back gives shared writes back through the grant the
+        // user still holds (rule 15 as amended).
+        let upgrade = (&people.editor, Role::Editor);
+        set_role(&directory, &people, &artifact, upgrade, 3)?;
+        // A value at another path, so the write changes the space.
+        let request = set_request(&editor, Space::Shared, ("editor-5", 1), "other");
+        let call = frame_call(&people.editor, &editor);
+        let again = runtime_data::set(&state, &call, &request).await;
+        assert_eq!(again.map_err(|error| error.body.message)?.data_version, 2);
         Ok(())
     })
 }
