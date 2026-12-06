@@ -25,16 +25,26 @@
 //! store is asked, and a denial there releases nothing to the store. A grant
 //! change or a close that lands after that check but before the commit does not
 //! stop the commit; one that lands after the commit withholds the receipt with
-//! `403`, and the commit is not undone. A write wakes no change stream, as the
-//! owner's asset routes do not.
+//! `403`, and the commit is not undone. A write to the caller's own space
+//! wakes no change stream, as the owner's asset routes do not.
+//!
+//! Each call names the caller's own asset space unless it names the shared
+//! space the artifact's head declares (decision 0060 rule 10, slice S02f3).
+//! The shared space needs no capability of its own: `assets.read`,
+//! `assets.download` and `assets.write` reach it as they reach the caller's own.
+//! Every role reads and downloads it; a write needs the writer role the
+//! declaration names (rule 3). A shared write checks the binding, the grant and
+//! the head first, then the caller's access, the declaration and the writer
+//! role, and only then judges its arguments (rule 4); the store checks them
+//! again in the transaction that commits (rule 5). A shared write that changed
+//! the space appends `shared_assets_changed` to every reader's feed and wakes
+//! the change streams (rule 13).
 
-// A runtime frame reaches only the caller's own asset space until slice
-// S02f3 gives frames the shared space (decision 0060 rule 10).
 use artifree_contracts::api::{
-    AssetList, DeleteAssetResponse, ErrorCode, MAX_RUNTIME_ASSET_PART_BYTES,
+    AssetList, DataSpaceName, DeleteAssetResponse, ErrorCode, MAX_RUNTIME_ASSET_PART_BYTES,
     MAX_RUNTIME_ASSET_UPLOAD_BASE64, MAX_RUNTIME_ASSET_UPLOAD_BYTES, RuntimeAssetDeleteRequest,
-    RuntimeAssetDownloadOffer, RuntimeAssetDownloadRequest, RuntimeAssetPart,
-    RuntimeAssetReadRequest, RuntimeAssetUploadRequest, UploadAssetResponse,
+    RuntimeAssetDownloadOffer, RuntimeAssetDownloadRequest, RuntimeAssetListRequest,
+    RuntimeAssetPart, RuntimeAssetReadRequest, RuntimeAssetUploadRequest, UploadAssetResponse,
 };
 use artifree_core::artifacts::ArtifactService;
 use artifree_core::assets::{AssetDeletion, AssetUpload};
@@ -50,10 +60,14 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::auth::hex;
 use crate::http::AppState;
-use crate::operations::{ApiError, asset_base, asset_dto, asset_id, list_assets};
+use crate::operations::{
+    ApiError, admit_asset_space, asset_base, asset_dto, asset_id, data_space, list_assets,
+    wake_for_shared_assets,
+};
 use crate::runtime_policy::Capability;
 use crate::runtime_source::{
-    Download, FrameCall, HeldCall, authorize, busy, decoded_within, safe_name, still_permitted,
+    Authorized, Download, FrameCall, HeldCall, authorize, busy, decoded_within, safe_name,
+    still_permitted,
 };
 
 /// The largest offset a frame may name: 2^53 - 1, which a double-precision
@@ -64,9 +78,14 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 /// totals. Assets are not part of a source revision, so the listing is the
 /// artifact's current asset space; a view whose artifact head moved past its
 /// pinned revision is still refused as stale (`409`), as for source reads.
-pub(crate) async fn list(state: &AppState, call: &FrameCall<'_>) -> Result<AssetList, ApiError> {
+pub(crate) async fn list(
+    state: &AppState,
+    call: &FrameCall<'_>,
+    request: &RuntimeAssetListRequest,
+) -> Result<AssetList, ApiError> {
     authorize(state, call, Capability::AssetsRead).await?;
-    let listing = list_assets(state, call.actor.clone(), call.artifact, Space::Own).await?;
+    let space = data_space(request.space);
+    let listing = list_assets(state, call.actor.clone(), call.artifact, space).await?;
     authorize(state, call, Capability::AssetsRead).await?;
     Ok(listing)
 }
@@ -94,11 +113,12 @@ pub(crate) async fn read(
         return Err(ApiError::invalid("offset is not a safe integer"));
     }
     let asset = asset_id(&request.asset_id)?;
+    let space = data_space(request.space);
     // Every part reads the whole asset: its digest covers all of it, and an
     // asset is at most 5 MiB.
     let (actor, artifact, wanted) = (call.actor.clone(), granted.artifact.clone(), asset.clone());
     let content = state
-        .run_assets(move |service| service.asset_content(&actor, &artifact, Space::Own, &wanted))
+        .run_assets(move |service| service.asset_content(&actor, &artifact, space, &wanted))
         .await?;
     let size = content.metadata.size;
     if request.offset > size {
@@ -127,7 +147,7 @@ pub(crate) async fn read(
     // is still associated. A deletion committed before the lookup releases no
     // bytes; one committed after it is not stopped (see the module docs).
     let digest = content.metadata.digest;
-    let listed = associated_asset(state, call.actor, &granted.artifact, &asset).await?;
+    let listed = associated_asset(state, call.actor, (&granted.artifact, space), &asset).await?;
     if listed.digest != digest {
         return Err(ApiError::not_found("asset not found"));
     }
@@ -169,7 +189,8 @@ pub(crate) async fn offer(
 ) -> Result<RuntimeAssetDownloadOffer, ApiError> {
     let granted = authorize(state, call, Capability::AssetsDownload).await?;
     let asset = asset_id(&request.asset_id)?;
-    let metadata = associated_asset(state, call.actor, &granted.artifact, &asset).await?;
+    let space = data_space(request.space);
+    let metadata = associated_asset(state, call.actor, (&granted.artifact, space), &asset).await?;
     let offer = RuntimeAssetDownloadOffer {
         asset_id: asset.as_str().to_owned(),
         file_name: asset_file_name(&asset, metadata.content_type.as_str()),
@@ -192,6 +213,7 @@ pub(crate) async fn download(
 ) -> Result<Download, ApiError> {
     let granted = authorize(state, call, Capability::AssetsDownload).await?;
     let asset = asset_id(&request.asset_id)?;
+    let space = data_space(request.space);
     // Held until the bytes are returned or the work fails, as a source download
     // holds its slot. Taken after the identifier is parsed, so an identifier
     // that names no asset holds none.
@@ -201,7 +223,7 @@ pub(crate) async fn download(
         .map_err(|_| busy())?;
     let (actor, artifact, wanted) = (call.actor.clone(), granted.artifact.clone(), asset.clone());
     let content = state
-        .run_assets(move |service| service.asset_content(&actor, &artifact, Space::Own, &wanted))
+        .run_assets(move |service| service.asset_content(&actor, &artifact, space, &wanted))
         .await?;
     let size = content.metadata.size;
     // `stored_part` also checks that the bytes are exactly as many as the
@@ -218,7 +240,7 @@ pub(crate) async fn download(
     authorize(state, call, Capability::AssetsDownload).await?;
     // The association lookup is the last store read. The asset must still be
     // listed with the id, digest and size that the bytes were read with.
-    let listed = associated_asset(state, call.actor, &granted.artifact, &asset).await?;
+    let listed = associated_asset(state, call.actor, (&granted.artifact, space), &asset).await?;
     if content.metadata.id != asset
         || listed.digest != content.metadata.digest
         || listed.size != size
@@ -235,18 +257,18 @@ pub(crate) async fn download(
     })
 }
 
-/// The metadata of `asset` in the artifact's current assets, or `404` when the
-/// artifact does not hold it. The lookup reads one store snapshot; each caller
+/// The metadata of `asset` in the current assets of the artifact's `space`, or
+/// `404` when that space does not hold it. The lookup reads one store snapshot; each caller
 /// places it where the module docs require its association check.
 async fn associated_asset(
     state: &AppState,
     actor: &ActorId,
-    artifact: &ArtifactId,
+    (artifact, space): (&ArtifactId, Space),
     asset: &AssetId,
 ) -> Result<AssetMetadata, ApiError> {
     let (actor, artifact) = (actor.clone(), artifact.clone());
     let listed = state
-        .run_assets(move |service| service.assets(&actor, &artifact, Space::Own))
+        .run_assets(move |service| service.assets(&actor, &artifact, space))
         .await?;
     // Identifiers are unique within one artifact's space (the table's primary
     // key), so the first match is the only match.
@@ -282,9 +304,9 @@ pub(crate) async fn upload(
     call: &FrameCall<'_>,
     request: &RuntimeAssetUploadRequest,
 ) -> Result<UploadAssetResponse, ApiError> {
-    // Authorization first, so a caller without a binding or the grant learns
-    // nothing from how its arguments were judged.
-    let granted = authorize(state, call, Capability::AssetsWrite).await?;
+    // Authorization first, so a caller without a binding, the grant or the
+    // writer role learns nothing from how its arguments were judged.
+    let (granted, space) = authorize_write(state, call, request.space).await?;
     let key = RequestKey::runtime_asset_write(
         &granted.artifact,
         call.view,
@@ -312,7 +334,7 @@ pub(crate) async fn upload(
             &key,
             &artifact,
             AssetUpload {
-                space: Space::Own,
+                space,
                 base,
                 content_type: &media,
                 bytes: &bytes,
@@ -322,6 +344,7 @@ pub(crate) async fn upload(
         )
     })
     .await?;
+    wake_for_shared_assets(state, space, &receipt, true);
     // A commit that landed is not undone, but a grant that went meanwhile
     // withholds the receipt.
     still_permitted(state, call, &granted, Capability::AssetsWrite)?;
@@ -346,7 +369,7 @@ pub(crate) async fn delete(
     call: &FrameCall<'_>,
     request: &RuntimeAssetDeleteRequest,
 ) -> Result<DeleteAssetResponse, ApiError> {
-    let granted = authorize(state, call, Capability::AssetsWrite).await?;
+    let (granted, space) = authorize_write(state, call, request.space).await?;
     let key = RequestKey::runtime_asset_write(
         &granted.artifact,
         call.view,
@@ -366,7 +389,7 @@ pub(crate) async fn delete(
             &key,
             &artifact,
             AssetDeletion {
-                space: Space::Own,
+                space,
                 base,
                 id: &asset,
                 now,
@@ -375,6 +398,7 @@ pub(crate) async fn delete(
         )
     })
     .await?;
+    wake_for_shared_assets(state, space, &receipt, receipt.deleted);
     // A commit that landed is not undone, but a grant that went meanwhile
     // withholds the receipt.
     still_permitted(state, call, &granted, Capability::AssetsWrite)?;
@@ -384,6 +408,21 @@ pub(crate) async fn delete(
         deleted: receipt.deleted,
         replayed: receipt.delivery == Delivery::Replayed,
     })
+}
+
+/// Authorizes a frame's asset write: the binding, the grant of `assets.write`
+/// and the head, then, for the shared space, the caller's access, the head's
+/// declaration and the writer role it names (decision 0060 rules 3, 4 and 10).
+/// The caller's own space needs nothing more.
+async fn authorize_write(
+    state: &AppState,
+    call: &FrameCall<'_>,
+    space: Option<DataSpaceName>,
+) -> Result<(Authorized, Space), ApiError> {
+    let granted = authorize(state, call, Capability::AssetsWrite).await?;
+    let space = data_space(space);
+    admit_asset_space(state, call.actor, &granted.artifact, space).await?;
+    Ok((granted, space))
 }
 
 /// Runs the commit of one asset write on the blocking task that makes it. The

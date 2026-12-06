@@ -1,5 +1,6 @@
 import type {
   AssetList,
+  DataSpaceName,
   DeleteAssetResponse,
   RuntimeAssetDeleteRequest,
   RuntimeAssetDownloadRequest,
@@ -13,7 +14,13 @@ import { toBase64 } from './base64.js';
 import { ArtifreeApiError } from './errors.js';
 import { isCount, isRecord } from './responses.js';
 import { compareBytes } from './runtime-bytes.js';
-import { FRAME_ROUTES, frameBody, frameRoute } from './runtime-frame.js';
+import {
+  FRAME_ROUTES,
+  frameBody,
+  frameRoute,
+  isSpaceName,
+  spaceMember,
+} from './runtime-frame.js';
 import type { FrameTransport } from './runtime-frame.js';
 import {
   ASSET_ID,
@@ -70,6 +77,8 @@ export interface RuntimeAssetPartRequest {
   readonly offset: number;
   /** At most this many bytes, from 1 to 262,144. */
   readonly length: number;
+  /** The space named: the caller's own unless `'shared'` (decision 0060). */
+  readonly space?: DataSpaceName | undefined;
 }
 
 /** One part of an asset, with its bytes decoded and its numbers verified. */
@@ -138,6 +147,7 @@ export function parseRuntimeAssetPart(
 /** Whether a read asks for an asset ID and a part the client can send. */
 function isPartRequest(request: RuntimeAssetPartRequest): boolean {
   return (
+    isSpaceName(request.space) &&
     typeof request.assetId === 'string' &&
     ASSET_ID.test(request.assetId) &&
     isCount(request.offset) &&
@@ -146,18 +156,25 @@ function isPartRequest(request: RuntimeAssetPartRequest): boolean {
 }
 
 /**
- * The artifact's current asset space, listed through a runtime view. Assets
- * are not part of a source revision, so the listing does not depend on the
- * revision the view shows (decision 0045, rule 12).
+ * The artifact's current asset space, listed through a runtime view: the
+ * caller's own, or the shared space when `space` is `'shared'` (decision 0060
+ * rule 10). Assets are not part of a source revision, so the listing does not
+ * depend on the revision the view shows (decision 0045, rule 12).
  */
-export function listRuntimeAssets(
+export async function listRuntimeAssets(
   frame: FrameTransport,
   view: RuntimeView,
   signal: AbortSignal | undefined,
+  space?: DataSpaceName,
 ): Promise<AssetList> {
+  if (!isSpaceName(space))
+    throw new ArtifreeApiError('The asset listing was not valid.', {
+      status: 0,
+      code: 'invalid_request',
+    });
   return frame.json(
     frameRoute(view, FRAME_ROUTES.assetsList),
-    frameBody(view, {}),
+    frameBody(view, spaceMember(space)),
     parseAssetList,
     signal,
   );
@@ -179,6 +196,7 @@ export async function readRuntimeAsset(
     assetId: request.assetId,
     offset: request.offset,
     length: request.length,
+    space: request.space,
   };
   if (!isPartRequest(wanted))
     throw new ArtifreeApiError('The asset read was not valid.', {
@@ -192,7 +210,7 @@ export async function readRuntimeAsset(
   };
   return frame.json(
     frameRoute(view, FRAME_ROUTES.assetsRead),
-    frameBody(view, body),
+    frameBody(view, { ...body, ...spaceMember(wanted.space) }),
     (value) => parseRuntimeAssetPart(value, wanted),
     signal,
   );
@@ -208,6 +226,8 @@ export interface RuntimeAssetUploadInput {
   readonly contentType: string;
   /** The file's bytes: at least one and at most 1 MiB. */
   readonly bytes: Uint8Array<ArrayBuffer>;
+  /** The space named: the caller's own unless `'shared'` (decision 0060). */
+  readonly space?: DataSpaceName | undefined;
 }
 
 /** What a frame asked to delete: one asset under its retry identity. */
@@ -218,11 +238,14 @@ export interface RuntimeAssetDeleteInput {
   readonly retryId: string;
   /** The asset space version the frame last observed. */
   readonly baseAssetVersion: number;
+  /** The space named: the caller's own unless `'shared'` (decision 0060). */
+  readonly space?: DataSpaceName | undefined;
 }
 
 /** Whether an upload asks for what the client can send. */
 function isUploadRequest(request: RuntimeAssetUploadInput): boolean {
   return (
+    isSpaceName(request.space) &&
     isRetryId(request.retryId) &&
     isBaseVersion(request.baseAssetVersion) &&
     contentTypeOf(request.contentType) !== undefined &&
@@ -235,6 +258,7 @@ function isUploadRequest(request: RuntimeAssetUploadInput): boolean {
 /** Whether a delete asks for what the client can send. */
 function isDeleteRequest(request: RuntimeAssetDeleteInput): boolean {
   return (
+    isSpaceName(request.space) &&
     typeof request.assetId === 'string' &&
     ASSET_ID.test(request.assetId) &&
     isRetryId(request.retryId) &&
@@ -327,6 +351,7 @@ export async function uploadRuntimeAsset(
     baseAssetVersion: input.baseAssetVersion,
     contentType: input.contentType,
     bytes: given instanceof Uint8Array ? given.slice() : given,
+    space: input.space,
   };
   if (!isUploadRequest(wanted))
     throw new ArtifreeApiError('The asset upload was not valid.', {
@@ -350,7 +375,7 @@ export async function uploadRuntimeAsset(
   };
   return frame.json(
     frameRoute(view, FRAME_ROUTES.assetsUpload),
-    frameBody(view, body),
+    frameBody(view, { ...body, ...spaceMember(wanted.space) }),
     (value) => parseRuntimeAssetUploadReceipt(value, wanted, digest),
     signal,
   );
@@ -372,6 +397,7 @@ export async function deleteRuntimeAsset(
     assetId: input.assetId,
     retryId: input.retryId,
     baseAssetVersion: input.baseAssetVersion,
+    space: input.space,
   };
   if (!isDeleteRequest(wanted))
     throw new ArtifreeApiError('The asset delete was not valid.', {
@@ -385,7 +411,7 @@ export async function deleteRuntimeAsset(
   };
   return frame.json(
     frameRoute(view, FRAME_ROUTES.assetsDelete),
-    frameBody(view, body),
+    frameBody(view, { ...body, ...spaceMember(wanted.space) }),
     (value) => parseRuntimeAssetDeleteReceipt(value, wanted),
     signal,
   );
@@ -465,15 +491,20 @@ function digestUnavailable(status: number, cause?: unknown): ArtifreeApiError {
  * Asks whether the view's artifact may offer one of its assets for download,
  * and what the download would be, before the user confirms it. Nothing is
  * handed over, and the server decides afresh on each call (decision 0045,
- * rule 12).
+ * rule 12). `space` names the shared space, as for a listing.
  */
 export async function offerRuntimeAssetDownload(
   frame: FrameTransport,
   view: RuntimeView,
   assetId: string,
   signal: AbortSignal | undefined,
+  space?: DataSpaceName,
 ): Promise<RuntimeAssetOffer> {
-  if (typeof assetId !== 'string' || !ASSET_ID.test(assetId))
+  if (
+    typeof assetId !== 'string' ||
+    !ASSET_ID.test(assetId) ||
+    !isSpaceName(space)
+  )
     throw new ArtifreeApiError('The asset download was not valid.', {
       status: 0,
       code: 'invalid_request',
@@ -483,7 +514,7 @@ export async function offerRuntimeAssetDownload(
   };
   return frame.json(
     frameRoute(view, FRAME_ROUTES.assetsOffer),
-    frameBody(view, body),
+    frameBody(view, { ...body, ...spaceMember(space) }),
     (value) => parseRuntimeAssetOffer(value, assetId),
     signal,
   );
@@ -493,15 +524,17 @@ export async function offerRuntimeAssetDownload(
  * The bytes of a download the user confirmed. It resolves only when the
  * response is the attachment `offer` names, with the closed content type, and
  * the bytes are the size and digest the offer states. A page without Web
- * Crypto is refused before anything is requested.
+ * Crypto is refused before anything is requested. `space` must name the space
+ * the offer was made from.
  */
 export async function fetchRuntimeAssetDownload(
   frame: FrameTransport,
   view: RuntimeView,
   offer: RuntimeAssetOffer,
   signal: AbortSignal | undefined,
+  space?: DataSpaceName,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  if (!isAssetOffer(offer))
+  if (!isAssetOffer(offer) || !isSpaceName(space))
     throw new ArtifreeApiError('The asset download was not valid.', {
       status: 0,
       code: 'invalid_request',
@@ -511,7 +544,11 @@ export async function fetchRuntimeAssetDownload(
   const body: Omit<RuntimeAssetDownloadRequest, 'initialization'> = {
     asset_id: offer.assetId,
   };
-  const response = await frame.post(path, frameBody(view, body), signal);
+  const response = await frame.post(
+    path,
+    frameBody(view, { ...body, ...spaceMember(space) }),
+    signal,
+  );
   const type = response.headers.get('content-type')?.trim().toLowerCase();
   const disposition = response.headers.get('content-disposition');
   const refuse = async (): Promise<never> => {

@@ -292,7 +292,9 @@ async fn runtime_assets_list(
 ) -> Result<Json<AssetList>, ApiError> {
     let frame = Frame::parse(path, body)?;
     let call = frame.call(&actor, &frame.request.initialization);
-    runtime_assets::list(&state, &call).await.map(Json)
+    runtime_assets::list(&state, &call, &frame.request)
+        .await
+        .map(Json)
 }
 
 async fn runtime_assets_read(

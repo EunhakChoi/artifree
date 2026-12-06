@@ -1700,6 +1700,12 @@ pub const MAX_RUNTIME_ASSET_PART_BYTES: u64 = 262_144;
 pub struct RuntimeAssetListRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
 }
 
 /// Reads one part of one asset of the artifact a runtime view is bound to,
@@ -1709,6 +1715,12 @@ pub struct RuntimeAssetListRequest {
 pub struct RuntimeAssetReadRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The asset to read: the `id` of one asset in the listing, 64 lowercase
     /// hexadecimal digits.
     pub asset_id: String,
@@ -1863,6 +1875,12 @@ pub const MAX_RUNTIME_ASSET_UPLOAD_BASE64: u64 = MAX_RUNTIME_ASSET_UPLOAD_BYTES.
 pub struct RuntimeAssetUploadRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The frame's retry identity for this upload: 8 to 36 ASCII letters,
     /// digits, `-` or `_`. The server derives the idempotency key from it, the
     /// artifact, the view and its generation, so a retry with the same identity
@@ -1892,6 +1910,12 @@ pub struct RuntimeAssetUploadRequest {
 pub struct RuntimeAssetDeleteRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The frame's retry identity for this delete, as for an upload: 8 to 36
     /// ASCII letters, digits, `-` or `_`.
     #[schemars(length(min = 8, max = 36))]
@@ -1915,6 +1939,12 @@ pub struct RuntimeAssetDeleteRequest {
 pub struct RuntimeAssetDownloadRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The asset to download: the `id` of one asset of the artifact, 64
     /// lowercase hexadecimal digits.
     pub asset_id: String,
@@ -1949,6 +1979,12 @@ pub const MAX_RUNTIME_DATA_READ_BYTES: u64 = 1_048_576;
 pub struct RuntimeDataReadRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The path to read, in the data path grammar (decision 0046); the empty
     /// string is the root. It is judged only after the binding, the grant and
     /// the artifact's head (decision 0053, rule 8).
@@ -1996,6 +2032,12 @@ pub const MAX_RUNTIME_DATA_WRITE_BYTES: u64 = 262_144;
 pub struct RuntimeDataSetRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The frame's retry identity for this write: 8 to 36 ASCII letters,
     /// digits, `-` or `_`. The server derives the idempotency key from it, the
     /// artifact, the view and its generation, so a retry with the same identity
@@ -2027,6 +2069,12 @@ pub struct RuntimeDataSetRequest {
 pub struct RuntimeDataUpdateRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The frame's retry identity for this write: 8 to 36 ASCII letters,
     /// digits, `-` or `_`. The server derives the idempotency key from it, the
     /// artifact, the view and its generation, so a retry with the same identity
@@ -2058,6 +2106,12 @@ pub struct RuntimeDataUpdateRequest {
 pub struct RuntimeDataDeleteRequest {
     /// Initialization secret issued with that view, never an account token.
     pub initialization: String,
+    /// The space the call names (decision 0060 rule 10): the caller's own when
+    /// absent, or the space the artifact's head revision declares. Every role
+    /// reads the shared space; a write to it needs the writer role the
+    /// declaration names, checked on each call and again where it commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<DataSpaceName>,
     /// The frame's retry identity for this write: 8 to 36 ASCII letters,
     /// digits, `-` or `_`. The server derives the idempotency key from it, the
     /// artifact, the view and its generation, so a retry with the same identity

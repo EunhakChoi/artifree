@@ -5,9 +5,11 @@ import {
   MAX_DATA_READ,
   MAX_DATA_WRITE,
   RETRY_ID,
+  SPACE_KEYS,
   defineCall,
   isCount,
   ok,
+  spaceOf,
 } from './call';
 
 /**
@@ -48,6 +50,8 @@ interface WriteFields {
   readonly path: string;
   readonly baseDataVersion: number;
   readonly retryId: string;
+  /** `'shared'` names the shared space (decision 0060 rule 10). */
+  readonly space?: 'shared';
 }
 
 /**
@@ -57,7 +61,9 @@ interface WriteFields {
  */
 function parseWriteFields(message: Message): WriteFields | undefined {
   const { path, baseDataVersion, retryId } = message;
+  const space = spaceOf(message);
   if (
+    space === undefined ||
     typeof path !== 'string' ||
     path.length > MAX_DATA_PATH_CHARS ||
     !isCount(baseDataVersion) ||
@@ -66,7 +72,7 @@ function parseWriteFields(message: Message): WriteFields | undefined {
     !RETRY_ID.test(retryId)
   )
     return undefined;
-  return { path, baseDataVersion, retryId };
+  return { path, baseDataVersion, retryId, ...space };
 }
 
 /**
@@ -103,16 +109,22 @@ export const DATA_CALLS = [
   defineCall({
     type: 'data.get',
     keys: ['type', 'id', 'path'],
+    optionalKeys: SPACE_KEYS,
     parse(message: Message) {
       const { path } = message;
-      if (typeof path !== 'string' || path.length > MAX_DATA_PATH_CHARS)
+      const space = spaceOf(message);
+      if (
+        space === undefined ||
+        typeof path !== 'string' ||
+        path.length > MAX_DATA_PATH_CHARS
+      )
         return undefined;
-      return { path };
+      return { path, ...space };
     },
     async serve(call, deps, signal) {
       const { client, view } = deps;
       const read = await client.runtimeCall(view, (source, frame) =>
-        source.readRuntimeData(frame, view, call.path, signal),
+        source.readRuntimeData(frame, view, call.path, signal, call.space),
       );
       // The frame always gets `value`: null when nothing is at the path.
       const value = read.exists ? read.value : null;
@@ -137,6 +149,7 @@ export const DATA_CALLS = [
   defineCall({
     type: 'data.set',
     keys: ['type', 'id', 'path', 'value', 'baseDataVersion', 'retryId'],
+    optionalKeys: SPACE_KEYS,
     write: true,
     parse(message: Message) {
       const { value } = message;
@@ -158,6 +171,7 @@ export const DATA_CALLS = [
         value: call.value,
         baseDataVersion: call.baseDataVersion,
         retryId: call.retryId,
+        space: call.space,
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.setRuntimeData(frame, view, input, signal),
@@ -168,6 +182,7 @@ export const DATA_CALLS = [
   defineCall({
     type: 'data.update',
     keys: ['type', 'id', 'path', 'patch', 'baseDataVersion', 'retryId'],
+    optionalKeys: SPACE_KEYS,
     write: true,
     parse(message: Message) {
       const { patch } = message;
@@ -187,6 +202,7 @@ export const DATA_CALLS = [
         patch: call.patch,
         baseDataVersion: call.baseDataVersion,
         retryId: call.retryId,
+        space: call.space,
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.updateRuntimeData(frame, view, input, signal),
@@ -197,6 +213,7 @@ export const DATA_CALLS = [
   defineCall({
     type: 'data.remove',
     keys: ['type', 'id', 'path', 'baseDataVersion', 'retryId'],
+    optionalKeys: SPACE_KEYS,
     write: true,
     parse: parseWriteFields,
     async serve(call, deps, signal) {
@@ -210,6 +227,7 @@ export const DATA_CALLS = [
         path: call.path,
         baseDataVersion: call.baseDataVersion,
         retryId: call.retryId,
+        space: call.space,
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.removeRuntimeData(frame, view, input, signal),

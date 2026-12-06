@@ -3202,6 +3202,17 @@
           "maxLength": 36,
           "minLength": 8,
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3255,6 +3266,17 @@
         "initialization": {
           "description": "Initialization secret issued with that view, never an account token.",
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3270,6 +3292,17 @@
         "initialization": {
           "description": "Initialization secret issued with that view, never an account token.",
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3354,6 +3387,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3392,6 +3436,17 @@
           "maxLength": 36,
           "minLength": 8,
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3440,6 +3495,17 @@
           "maxLength": 36,
           "minLength": 8,
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3461,6 +3527,17 @@
         "path": {
           "description": "The path to read, in the data path grammar (decision 0046); the empty\nstring is the root. It is judged only after the binding, the grant and\nthe artifact's head (decision 0053, rule 8).",
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [
@@ -3492,6 +3569,17 @@
           "maxLength": 36,
           "minLength": 8,
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         },
         "value": {
           "description": "The new value as JSON text. A value and a patch travel as JSON text, in\nboth directions and through every layer (decision 0053, rule 5), and\nare at most [`MAX_RUNTIME_DATA_WRITE_BYTES`] bytes, so at most that many\ncharacters.",
@@ -3536,6 +3624,17 @@
           "maxLength": 36,
           "minLength": 8,
           "type": "string"
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSpaceName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The space the call names (decision 0060 rule 10): the caller's own when\nabsent, or the space the artifact's head revision declares. Every role\nreads the shared space; a write to it needs the writer role the\ndeclaration names, checked on each call and again where it commits."
         }
       },
       "required": [

@@ -295,6 +295,7 @@ async fn frame_write(
                 call,
                 &RuntimeDataSetRequest {
                     initialization,
+                    space: None,
                     retry_id,
                     base_data_version: base,
                     path: PATH.into(),
@@ -309,6 +310,7 @@ async fn frame_write(
                 call,
                 &RuntimeDataUpdateRequest {
                     initialization,
+                    space: None,
                     retry_id,
                     base_data_version: base,
                     path: PATH.into(),
@@ -323,6 +325,7 @@ async fn frame_write(
                 call,
                 &RuntimeDataDeleteRequest {
                     initialization,
+                    space: None,
                     retry_id,
                     base_data_version: base,
                     path: PATH.into(),

@@ -244,6 +244,7 @@ fn frame_call<'a>(actor: &'a ActorId, view: &'a RuntimeView) -> FrameCall<'a> {
 fn upload_request(view: &RuntimeView, retry: &str, base: u64) -> RuntimeAssetUploadRequest {
     RuntimeAssetUploadRequest {
         initialization: view.initialization.clone(),
+        space: None,
         retry_id: retry.into(),
         base_asset_version: base,
         content_type: "image/png".into(),
@@ -261,6 +262,7 @@ fn delete_request(
 ) -> RuntimeAssetDeleteRequest {
     RuntimeAssetDeleteRequest {
         initialization: view.initialization.clone(),
+        space: None,
         retry_id: retry.into(),
         base_asset_version: base,
         asset_id: asset.into(),

@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use artifree_contracts::api::{
     ContentEncoding, CreateArtifactRequest, CreateRuntimeViewRequest, DeleteAssetRequest,
-    ErrorCode, FileChange, FileUpload, RuntimeAssetReadRequest, RuntimeView, SaveRevisionRequest,
-    SetRuntimeGrantRequest, UploadAssetRequest,
+    ErrorCode, FileChange, FileUpload, RuntimeAssetListRequest, RuntimeAssetReadRequest,
+    RuntimeView, SaveRevisionRequest, SetRuntimeGrantRequest, UploadAssetRequest,
 };
 use artifree_domain::identity::{ActorId, StateGeneration};
 use artifree_providers::storage::SqliteStore;
@@ -219,9 +219,18 @@ fn frame_call<'a>(actor: &'a ActorId, view: &'a RuntimeView) -> FrameCall<'a> {
 }
 
 /// The first 1,024 bytes of `asset`, asked for through `view`.
+/// The listing request of a frame call, for the caller's own space.
+fn list_request(call: &FrameCall<'_>) -> RuntimeAssetListRequest {
+    RuntimeAssetListRequest {
+        initialization: call.initialization.to_owned(),
+        space: None,
+    }
+}
+
 fn read_request(view: &RuntimeView, asset: &str) -> RuntimeAssetReadRequest {
     RuntimeAssetReadRequest {
         initialization: view.initialization.clone(),
+        space: None,
         asset_id: asset.into(),
         offset: 0,
         length: 1024,
@@ -376,12 +385,14 @@ async fn assert_unraced_listing(
     call: &FrameCall<'_>,
     asset: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let listing = runtime_assets::list(state, call).await.map_err(|error| {
-        format!(
-            "the unraced listing was refused: {} {}",
-            error.status, error.body.message
-        )
-    })?;
+    let listing = runtime_assets::list(state, call, &list_request(call))
+        .await
+        .map_err(|error| {
+            format!(
+                "the unraced listing was refused: {} {}",
+                error.status, error.body.message
+            )
+        })?;
     assert_eq!(listing.asset_version, 1);
     let ids: Vec<&str> = listing
         .assets
@@ -516,7 +527,8 @@ fn a_listing_whose_grant_is_withdrawn_before_the_reply_releases_no_listing()
         let (view, session, asset) = granted_view(&state, &actor).await?;
         let call = frame_call(&actor, &view);
         assert_unraced_listing(&state, &call, &asset).await?;
-        let mut request = Box::pin(runtime_assets::list(&state, &call));
+        let body = list_request(&call);
+        let mut request = Box::pin(runtime_assets::list(&state, &call, &body));
         pause_after_the_store_read(&mut request).await?;
         withdraw_grant(&state, &actor, &session, &view).await?;
         refusal(request.await, StatusCode::FORBIDDEN)?;

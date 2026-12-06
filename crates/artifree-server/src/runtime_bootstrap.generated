@@ -348,6 +348,10 @@ var __ArtifreeBootstrap = (() => {
   function isBaseVersion(value) {
     return count(value) && value < Number.MAX_SAFE_INTEGER;
   }
+  function spaceMember(space) {
+    if (space === void 0 || space === "own") return {};
+    return space === "shared" ? { space: "shared" } : void 0;
+  }
   function argument(value, allowed) {
     try {
       if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -756,14 +760,20 @@ var __ArtifreeBootstrap = (() => {
         );
       }
     });
-    function requestAssetPart(assetId, offset, first) {
+    function requestAssetPart(assetId, offset, first, space) {
       const asked = {
         assetId,
         offset,
         length: MAX_ASSET_PART_BYTES
       };
       return call(
-        { type: "assets.read", assetId, offset, length: MAX_ASSET_PART_BYTES },
+        {
+          type: "assets.read",
+          assetId,
+          offset,
+          length: MAX_ASSET_PART_BYTES,
+          ...space
+        },
         (reply) => assetPart(reply.part, asked, first),
         { timeout: READ_TIMEOUT_MS }
       );
@@ -773,10 +783,10 @@ var __ArtifreeBootstrap = (() => {
         window.setTimeout(resolve, ms);
       });
     }
-    async function requestAssetPartWithBackoff(assetId, offset, first) {
+    async function requestAssetPartWithBackoff(assetId, offset, first, space) {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          return await requestAssetPart(assetId, offset, first);
+          return await requestAssetPart(assetId, offset, first, space);
         } catch (error) {
           const wait = RATE_LIMIT_BACKOFF_MS[attempt];
           if (wait === void 0 || !(error instanceof RuntimeRequestFailure) || error.code !== "rate_limited")
@@ -786,19 +796,28 @@ var __ArtifreeBootstrap = (() => {
       }
     }
     const assets = Object.freeze({
-      list() {
+      list(request) {
+        const fields = request === void 0 ? {} : argument(request, ["space"]);
+        const space = spaceMember(fields?.space);
+        if (fields === void 0 || space === void 0) return invalid();
         return call(
-          { type: "assets.list" },
+          { type: "assets.list", ...space },
           (reply) => assetListing(reply.listing),
           { timeout: READ_TIMEOUT_MS }
         );
       },
       async read(request) {
-        const fields = argument(request, ["assetId"]);
+        const fields = argument(request, ["assetId", "space"]);
         if (fields === void 0) return invalid();
         const { assetId } = fields;
-        if (!isAssetId(assetId)) return invalid();
-        let current = await requestAssetPartWithBackoff(assetId, 0, void 0);
+        const space = spaceMember(fields.space);
+        if (!isAssetId(assetId) || space === void 0) return invalid();
+        let current = await requestAssetPartWithBackoff(
+          assetId,
+          0,
+          void 0,
+          space
+        );
         const head = {
           contentType: current.contentType,
           size: current.size,
@@ -815,7 +834,8 @@ var __ArtifreeBootstrap = (() => {
           current = await requestAssetPartWithBackoff(
             assetId,
             current.nextOffset,
-            head
+            head,
+            space
           );
         }
         if (filled !== head.size || sha256Hex(assembled) !== head.sha256)
@@ -833,11 +853,13 @@ var __ArtifreeBootstrap = (() => {
           "contentType",
           "content",
           "baseAssetVersion",
-          "retryId"
+          "retryId",
+          "space"
         ]);
         if (fields === void 0) return invalid();
         const { contentType, content, baseAssetVersion, retryId } = fields;
-        if (!isAssetType(contentType) || !isBaseVersion(baseAssetVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
+        const space = spaceMember(fields.space);
+        if (space === void 0 || !isAssetType(contentType) || !isBaseVersion(baseAssetVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
           return invalid();
         const bytes = fileBytes(content);
         if (bytes === void 0) return invalid();
@@ -853,7 +875,8 @@ var __ArtifreeBootstrap = (() => {
             retryId,
             baseAssetVersion,
             contentType,
-            bytes: bytes.buffer
+            bytes: bytes.buffer,
+            ...space
           },
           (reply) => uploaded(reply.uploaded, sent),
           { timeout: WRITE_TIMEOUT_MS, transfer: [bytes.buffer] }
@@ -863,26 +886,29 @@ var __ArtifreeBootstrap = (() => {
         const fields = argument(request, [
           "assetId",
           "baseAssetVersion",
-          "retryId"
+          "retryId",
+          "space"
         ]);
         if (fields === void 0) return invalid();
         const { assetId, baseAssetVersion, retryId } = fields;
-        if (!isAssetId(assetId) || !isBaseVersion(baseAssetVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
+        const space = spaceMember(fields.space);
+        if (space === void 0 || !isAssetId(assetId) || !isBaseVersion(baseAssetVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
           return invalid();
         const asked = { assetId, baseAssetVersion };
         return call(
-          { type: "assets.delete", retryId, baseAssetVersion, assetId },
+          { type: "assets.delete", retryId, baseAssetVersion, assetId, ...space },
           (reply) => removed(reply.removed, asked),
           { timeout: WRITE_TIMEOUT_MS }
         );
       },
       requestDownload(request) {
-        const fields = argument(request, ["assetId"]);
+        const fields = argument(request, ["assetId", "space"]);
         if (fields === void 0) return invalid();
         const { assetId } = fields;
-        if (!isAssetId(assetId)) return invalid();
+        const space = spaceMember(fields.space);
+        if (!isAssetId(assetId) || space === void 0) return invalid();
         return call(
-          { type: "assets.download", assetId },
+          { type: "assets.download", assetId, ...space },
           (reply) => downloaded(reply.receipt, assetId),
           { timeout: DOWNLOAD_TIMEOUT_MS }
         );
@@ -890,12 +916,13 @@ var __ArtifreeBootstrap = (() => {
     });
     const data = Object.freeze({
       get(request) {
-        const fields = argument(request, ["path"]);
+        const fields = argument(request, ["path", "space"]);
         if (fields === void 0) return invalid();
         const { path } = fields;
-        if (typeof path !== "string") return invalid();
+        const space = spaceMember(fields.space);
+        if (typeof path !== "string" || space === void 0) return invalid();
         return call(
-          { type: "data.get", path },
+          { type: "data.get", path, ...space },
           (reply) => dataValue(reply.data, path),
           { timeout: READ_TIMEOUT_MS }
         );
@@ -905,16 +932,25 @@ var __ArtifreeBootstrap = (() => {
           "path",
           "value",
           "baseDataVersion",
-          "retryId"
+          "retryId",
+          "space"
         ]);
         if (fields === void 0) return invalid();
         const { path, value, baseDataVersion, retryId } = fields;
-        if (typeof path !== "string" || !isBaseVersion(baseDataVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
+        const space = spaceMember(fields.space);
+        if (space === void 0 || typeof path !== "string" || !isBaseVersion(baseDataVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
           return invalid();
         const text = dataWriteText(value);
         if (text === void 0) return invalid();
         return call(
-          { type: "data.set", path, value: text, baseDataVersion, retryId },
+          {
+            type: "data.set",
+            path,
+            value: text,
+            baseDataVersion,
+            retryId,
+            ...space
+          },
           (reply) => dataWritten(reply.written, path, baseDataVersion),
           { timeout: WRITE_TIMEOUT_MS }
         );
@@ -924,28 +960,43 @@ var __ArtifreeBootstrap = (() => {
           "path",
           "patch",
           "baseDataVersion",
-          "retryId"
+          "retryId",
+          "space"
         ]);
         if (fields === void 0) return invalid();
         const { path, patch, baseDataVersion, retryId } = fields;
-        if (typeof path !== "string" || !isBaseVersion(baseDataVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
+        const space = spaceMember(fields.space);
+        if (space === void 0 || typeof path !== "string" || !isBaseVersion(baseDataVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
           return invalid();
         const text = dataWriteText(patch);
         if (text === void 0) return invalid();
         return call(
-          { type: "data.update", path, patch: text, baseDataVersion, retryId },
+          {
+            type: "data.update",
+            path,
+            patch: text,
+            baseDataVersion,
+            retryId,
+            ...space
+          },
           (reply) => dataWritten(reply.written, path, baseDataVersion),
           { timeout: WRITE_TIMEOUT_MS }
         );
       },
       remove(request) {
-        const fields = argument(request, ["path", "baseDataVersion", "retryId"]);
+        const fields = argument(request, [
+          "path",
+          "baseDataVersion",
+          "retryId",
+          "space"
+        ]);
         if (fields === void 0) return invalid();
         const { path, baseDataVersion, retryId } = fields;
-        if (typeof path !== "string" || !isBaseVersion(baseDataVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
+        const space = spaceMember(fields.space);
+        if (space === void 0 || typeof path !== "string" || !isBaseVersion(baseDataVersion) || typeof retryId !== "string" || !RETRY_ID.test(retryId))
           return invalid();
         return call(
-          { type: "data.remove", path, baseDataVersion, retryId },
+          { type: "data.remove", path, baseDataVersion, retryId, ...space },
           (reply) => dataWritten(reply.written, path, baseDataVersion),
           { timeout: WRITE_TIMEOUT_MS }
         );

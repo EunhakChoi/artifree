@@ -18,6 +18,7 @@ import type {
   DataWriteReceipt,
   DownloadReceipt,
   RuntimeFailureCode,
+  SpaceName,
   RuntimeMetadata,
   SourceFile,
   SourceListing,
@@ -191,6 +192,20 @@ function isBaseVersion(value: unknown): value is number {
  * a proxy, a revoked proxy. Each property is read once, so what is validated
  * is what is sent. Nothing here throws.
  */
+/**
+ * The `space` member a data or asset message carries for `space`: none for the
+ * user's own space (absent or `'own'`), `{ space: 'shared' }` for the shared
+ * one (decision 0060 rule 10), or undefined when `space` names neither. Only
+ * the shared space is named, so a call for the user's own space sends the
+ * message it sent before the shared space existed.
+ */
+function spaceMember(
+  space: unknown,
+): { readonly space?: 'shared' } | undefined {
+  if (space === undefined || space === 'own') return {};
+  return space === 'shared' ? { space: 'shared' } : undefined;
+}
+
 function argument(
   value: unknown,
   allowed: readonly string[],
@@ -938,6 +953,7 @@ export function start(config: RuntimeInitialization): void {
     assetId: string,
     offset: number,
     first: AssetHead | undefined,
+    space: { readonly space?: 'shared' },
   ): Promise<AssetPart> {
     const asked: AssetPartRequest = {
       assetId,
@@ -945,7 +961,13 @@ export function start(config: RuntimeInitialization): void {
       length: MAX_ASSET_PART_BYTES,
     };
     return call(
-      { type: 'assets.read', assetId, offset, length: MAX_ASSET_PART_BYTES },
+      {
+        type: 'assets.read',
+        assetId,
+        offset,
+        length: MAX_ASSET_PART_BYTES,
+        ...space,
+      },
       (reply) => assetPart(reply.part, asked, first),
       { timeout: READ_TIMEOUT_MS },
     );
@@ -969,10 +991,11 @@ export function start(config: RuntimeInitialization): void {
     assetId: string,
     offset: number,
     first: AssetHead | undefined,
+    space: { readonly space?: 'shared' },
   ): Promise<AssetPart> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await requestAssetPart(assetId, offset, first);
+        return await requestAssetPart(assetId, offset, first, space);
       } catch (error: unknown) {
         const wait = RATE_LIMIT_BACKOFF_MS[attempt];
         if (
@@ -987,21 +1010,33 @@ export function start(config: RuntimeInitialization): void {
   }
 
   const assets = Object.freeze({
-    list(): Promise<AssetListing> {
+    list(request?: { readonly space?: SpaceName }): Promise<AssetListing> {
+      const fields = request === undefined ? {} : argument(request, ['space']);
+      const space = spaceMember(fields?.space);
+      if (fields === undefined || space === undefined) return invalid();
       return call(
-        { type: 'assets.list' },
+        { type: 'assets.list', ...space },
         (reply) => assetListing(reply.listing),
         { timeout: READ_TIMEOUT_MS },
       );
     },
-    async read(request: { readonly assetId: string }): Promise<AssetContent> {
-      const fields = argument(request, ['assetId']);
+    async read(request: {
+      readonly assetId: string;
+      readonly space?: SpaceName;
+    }): Promise<AssetContent> {
+      const fields = argument(request, ['assetId', 'space']);
       if (fields === undefined) return invalid();
       const { assetId } = fields;
-      if (!isAssetId(assetId)) return invalid();
+      const space = spaceMember(fields.space);
+      if (!isAssetId(assetId) || space === undefined) return invalid();
       // The first part states the asset's type, size and digest. Every part
       // repeats them, and nothing is returned before the bytes match.
-      let current = await requestAssetPartWithBackoff(assetId, 0, undefined);
+      let current = await requestAssetPartWithBackoff(
+        assetId,
+        0,
+        undefined,
+        space,
+      );
       const head: AssetHead = {
         contentType: current.contentType,
         size: current.size,
@@ -1021,6 +1056,7 @@ export function start(config: RuntimeInitialization): void {
           assetId,
           current.nextOffset,
           head,
+          space,
         );
       }
       if (filled !== head.size || sha256Hex(assembled) !== head.sha256)
@@ -1039,10 +1075,13 @@ export function start(config: RuntimeInitialization): void {
         'content',
         'baseAssetVersion',
         'retryId',
+        'space',
       ]);
       if (fields === undefined) return invalid();
       const { contentType, content, baseAssetVersion, retryId } = fields;
+      const space = spaceMember(fields.space);
       if (
+        space === undefined ||
         !isAssetType(contentType) ||
         !isBaseVersion(baseAssetVersion) ||
         typeof retryId !== 'string' ||
@@ -1066,6 +1105,7 @@ export function start(config: RuntimeInitialization): void {
           baseAssetVersion,
           contentType,
           bytes: bytes.buffer,
+          ...space,
         },
         (reply) => uploaded(reply.uploaded, sent),
         { timeout: WRITE_TIMEOUT_MS, transfer: [bytes.buffer] },
@@ -1076,10 +1116,13 @@ export function start(config: RuntimeInitialization): void {
         'assetId',
         'baseAssetVersion',
         'retryId',
+        'space',
       ]);
       if (fields === undefined) return invalid();
       const { assetId, baseAssetVersion, retryId } = fields;
+      const space = spaceMember(fields.space);
       if (
+        space === undefined ||
         !isAssetId(assetId) ||
         !isBaseVersion(baseAssetVersion) ||
         typeof retryId !== 'string' ||
@@ -1089,21 +1132,23 @@ export function start(config: RuntimeInitialization): void {
       const asked = { assetId, baseAssetVersion };
       // One attempt, as for upload.
       return call(
-        { type: 'assets.delete', retryId, baseAssetVersion, assetId },
+        { type: 'assets.delete', retryId, baseAssetVersion, assetId, ...space },
         (reply) => removed(reply.removed, asked),
         { timeout: WRITE_TIMEOUT_MS },
       );
     },
     requestDownload(request: {
       readonly assetId: string;
+      readonly space?: SpaceName;
     }): Promise<AssetDownloadReceipt> {
-      const fields = argument(request, ['assetId']);
+      const fields = argument(request, ['assetId', 'space']);
       if (fields === undefined) return invalid();
       const { assetId } = fields;
-      if (!isAssetId(assetId)) return invalid();
+      const space = spaceMember(fields.space);
+      if (!isAssetId(assetId) || space === undefined) return invalid();
       // One attempt. A repeat asks the user again, so the SDK never makes one.
       return call(
-        { type: 'assets.download', assetId },
+        { type: 'assets.download', assetId, ...space },
         (reply) => downloaded(reply.receipt, assetId),
         { timeout: DOWNLOAD_TIMEOUT_MS },
       );
@@ -1111,13 +1156,17 @@ export function start(config: RuntimeInitialization): void {
   });
 
   const data = Object.freeze({
-    get(request: { readonly path: string }): Promise<DataValue> {
-      const fields = argument(request, ['path']);
+    get(request: {
+      readonly path: string;
+      readonly space?: SpaceName;
+    }): Promise<DataValue> {
+      const fields = argument(request, ['path', 'space']);
       if (fields === undefined) return invalid();
       const { path } = fields;
-      if (typeof path !== 'string') return invalid();
+      const space = spaceMember(fields.space);
+      if (typeof path !== 'string' || space === undefined) return invalid();
       return call(
-        { type: 'data.get', path },
+        { type: 'data.get', path, ...space },
         (reply) => dataValue(reply.data, path),
         { timeout: READ_TIMEOUT_MS },
       );
@@ -1128,10 +1177,13 @@ export function start(config: RuntimeInitialization): void {
         'value',
         'baseDataVersion',
         'retryId',
+        'space',
       ]);
       if (fields === undefined) return invalid();
       const { path, value, baseDataVersion, retryId } = fields;
+      const space = spaceMember(fields.space);
       if (
+        space === undefined ||
         typeof path !== 'string' ||
         !isBaseVersion(baseDataVersion) ||
         typeof retryId !== 'string' ||
@@ -1143,7 +1195,14 @@ export function start(config: RuntimeInitialization): void {
       // One attempt. Writes are not retried automatically: the frame retries
       // with the same retryId.
       return call(
-        { type: 'data.set', path, value: text, baseDataVersion, retryId },
+        {
+          type: 'data.set',
+          path,
+          value: text,
+          baseDataVersion,
+          retryId,
+          ...space,
+        },
         (reply) => dataWritten(reply.written, path, baseDataVersion),
         { timeout: WRITE_TIMEOUT_MS },
       );
@@ -1154,10 +1213,13 @@ export function start(config: RuntimeInitialization): void {
         'patch',
         'baseDataVersion',
         'retryId',
+        'space',
       ]);
       if (fields === undefined) return invalid();
       const { path, patch, baseDataVersion, retryId } = fields;
+      const space = spaceMember(fields.space);
       if (
+        space === undefined ||
         typeof path !== 'string' ||
         !isBaseVersion(baseDataVersion) ||
         typeof retryId !== 'string' ||
@@ -1168,16 +1230,30 @@ export function start(config: RuntimeInitialization): void {
       if (text === undefined) return invalid();
       // One attempt, as for set.
       return call(
-        { type: 'data.update', path, patch: text, baseDataVersion, retryId },
+        {
+          type: 'data.update',
+          path,
+          patch: text,
+          baseDataVersion,
+          retryId,
+          ...space,
+        },
         (reply) => dataWritten(reply.written, path, baseDataVersion),
         { timeout: WRITE_TIMEOUT_MS },
       );
     },
     remove(request: DataRemoveRequest): Promise<DataWriteReceipt> {
-      const fields = argument(request, ['path', 'baseDataVersion', 'retryId']);
+      const fields = argument(request, [
+        'path',
+        'baseDataVersion',
+        'retryId',
+        'space',
+      ]);
       if (fields === undefined) return invalid();
       const { path, baseDataVersion, retryId } = fields;
+      const space = spaceMember(fields.space);
       if (
+        space === undefined ||
         typeof path !== 'string' ||
         !isBaseVersion(baseDataVersion) ||
         typeof retryId !== 'string' ||
@@ -1186,7 +1262,7 @@ export function start(config: RuntimeInitialization): void {
         return invalid();
       // One attempt, as for set.
       return call(
-        { type: 'data.remove', path, baseDataVersion, retryId },
+        { type: 'data.remove', path, baseDataVersion, retryId, ...space },
         (reply) => dataWritten(reply.written, path, baseDataVersion),
         { timeout: WRITE_TIMEOUT_MS },
       );

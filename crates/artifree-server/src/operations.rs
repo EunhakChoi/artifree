@@ -2447,7 +2447,12 @@ pub(crate) async fn delete_asset(
 /// space committed: it appended a `shared_assets_changed` row to every
 /// reader's feed (decision 0060 rule 13). An own write, a replay, and a delete
 /// of an asset already gone recorded no row.
-fn wake_for_shared_assets(state: &AppState, space: Space, receipt: &AssetReceipt, changed: bool) {
+pub(crate) fn wake_for_shared_assets(
+    state: &AppState,
+    space: Space,
+    receipt: &AssetReceipt,
+    changed: bool,
+) {
     if space == Space::Shared && receipt.delivery == Delivery::Committed && changed {
         state.feed().committed();
     }

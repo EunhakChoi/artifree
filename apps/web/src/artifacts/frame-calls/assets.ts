@@ -6,9 +6,11 @@ import {
   MAX_WRITE,
   MEDIA_TYPE,
   RETRY_ID,
+  SPACE_KEYS,
   defineCall,
   isCount,
   ok,
+  spaceOf,
 } from './call';
 import { download } from './download';
 
@@ -17,11 +19,12 @@ export const ASSET_CALLS = [
   defineCall({
     type: 'assets.list',
     keys: ['type', 'id'],
-    parse: () => ({}),
+    optionalKeys: SPACE_KEYS,
+    parse: spaceOf,
     async serve(call, deps, signal) {
       const { client, view } = deps;
       const result = await client.runtimeCall(view, (source, frame) =>
-        source.listRuntimeAssets(frame, view, signal),
+        source.listRuntimeAssets(frame, view, signal, call.space),
       );
       return ok(call.id, {
         listing: {
@@ -40,9 +43,12 @@ export const ASSET_CALLS = [
   defineCall({
     type: 'assets.read',
     keys: ['type', 'id', 'assetId', 'offset', 'length'],
+    optionalKeys: SPACE_KEYS,
     parse(message: Message) {
       const { assetId, offset, length } = message;
+      const space = spaceOf(message);
       if (
+        space === undefined ||
         typeof assetId !== 'string' ||
         !ASSET_ID.test(assetId) ||
         !isCount(offset) ||
@@ -51,7 +57,7 @@ export const ASSET_CALLS = [
         length > MAX_ASSET_PART
       )
         return undefined;
-      return { assetId, offset, length };
+      return { assetId, offset, length, ...space };
     },
     async serve(call, deps, signal) {
       const { client, view } = deps;
@@ -59,6 +65,7 @@ export const ASSET_CALLS = [
         assetId: call.assetId,
         offset: call.offset,
         length: call.length,
+        space: call.space,
       };
       const part = await client.runtimeCall(view, (source, frame) =>
         source.readRuntimeAsset(frame, view, request, signal),
@@ -85,10 +92,13 @@ export const ASSET_CALLS = [
   defineCall({
     type: 'assets.upload',
     keys: ['type', 'id', 'retryId', 'baseAssetVersion', 'contentType', 'bytes'],
+    optionalKeys: SPACE_KEYS,
     write: true,
     parse(message: Message) {
       const { retryId, baseAssetVersion, contentType, bytes } = message;
+      const space = spaceOf(message);
       if (
+        space === undefined ||
         typeof retryId !== 'string' ||
         !RETRY_ID.test(retryId) ||
         !isCount(baseAssetVersion) ||
@@ -99,7 +109,7 @@ export const ASSET_CALLS = [
         bytes.byteLength > MAX_WRITE
       )
         return undefined;
-      return { retryId, baseAssetVersion, contentType, bytes };
+      return { retryId, baseAssetVersion, contentType, bytes, ...space };
     },
     async serve(call, deps, signal) {
       const { client, view } = deps;
@@ -109,6 +119,7 @@ export const ASSET_CALLS = [
         baseAssetVersion: call.baseAssetVersion,
         contentType: call.contentType,
         bytes: new Uint8Array(call.bytes.slice(0)),
+        space: call.space,
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.uploadRuntimeAsset(frame, view, input, signal),
@@ -130,10 +141,13 @@ export const ASSET_CALLS = [
   defineCall({
     type: 'assets.delete',
     keys: ['type', 'id', 'retryId', 'baseAssetVersion', 'assetId'],
+    optionalKeys: SPACE_KEYS,
     write: true,
     parse(message: Message) {
       const { retryId, baseAssetVersion, assetId } = message;
+      const space = spaceOf(message);
       if (
+        space === undefined ||
         typeof retryId !== 'string' ||
         !RETRY_ID.test(retryId) ||
         !isCount(baseAssetVersion) ||
@@ -141,7 +155,7 @@ export const ASSET_CALLS = [
         !ASSET_ID.test(assetId)
       )
         return undefined;
-      return { retryId, baseAssetVersion, assetId };
+      return { retryId, baseAssetVersion, assetId, ...space };
     },
     async serve(call, deps, signal) {
       const { client, view } = deps;
@@ -149,6 +163,7 @@ export const ASSET_CALLS = [
         assetId: call.assetId,
         retryId: call.retryId,
         baseAssetVersion: call.baseAssetVersion,
+        space: call.space,
       };
       const receipt = await client.runtimeCall(view, (source, frame) =>
         source.deleteRuntimeAsset(frame, view, input, signal),
@@ -165,18 +180,30 @@ export const ASSET_CALLS = [
   defineCall({
     type: 'assets.download',
     keys: ['type', 'id', 'assetId'],
+    optionalKeys: SPACE_KEYS,
     parse(message: Message) {
       const { assetId } = message;
-      if (typeof assetId !== 'string' || !ASSET_ID.test(assetId))
+      const space = spaceOf(message);
+      if (
+        space === undefined ||
+        typeof assetId !== 'string' ||
+        !ASSET_ID.test(assetId)
+      )
         return undefined;
-      return { assetId };
+      return { assetId, ...space };
     },
     async serve(call, deps, signal) {
       const { client, view } = deps;
       return download(call.id, deps, signal, {
         offer: () =>
           client.runtimeCall(view, (source, frame) =>
-            source.offerRuntimeAssetDownload(frame, view, call.assetId, signal),
+            source.offerRuntimeAssetDownload(
+              frame,
+              view,
+              call.assetId,
+              signal,
+              call.space,
+            ),
           ),
         prompt: (offer) => ({
           kind: 'asset',
@@ -188,7 +215,13 @@ export const ASSET_CALLS = [
         fetch: (offer) => {
           const current = deps.view;
           return client.runtimeCall(current, (source, frame) =>
-            source.fetchRuntimeAssetDownload(frame, current, offer, signal),
+            source.fetchRuntimeAssetDownload(
+              frame,
+              current,
+              offer,
+              signal,
+              call.space,
+            ),
           );
         },
         saveAs: (offer) => ({

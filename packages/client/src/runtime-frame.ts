@@ -1,4 +1,4 @@
-import type { RuntimeView } from '@artifree/contracts';
+import type { DataSpaceName, RuntimeView } from '@artifree/contracts';
 
 /**
  * What every call a runtime view makes for its frame shares (decision 0052,
@@ -70,6 +70,28 @@ export const FRAME_ROUTE_TAILS: readonly FrameRouteTail[] =
 /** The path of one of a view's frame routes. */
 export function frameRoute(view: RuntimeView, tail: FrameRouteTail): string {
   return `/v1/artifacts/${encodeURIComponent(view.artifact_id)}/revisions/${view.revision}/runtime-views/${view.view_id}/${view.generation}/${tail}`;
+}
+
+/**
+ * Whether `value` names a space a frame call may name: the caller's own
+ * (`'own'`, or nothing) or the shared one the artifact declares (decision
+ * 0060 rule 10).
+ */
+export function isSpaceName(
+  value: unknown,
+): value is DataSpaceName | undefined {
+  return value === undefined || value === 'own' || value === 'shared';
+}
+
+/**
+ * The `space` member of a data or asset call's body. Only the shared space is
+ * named, so a call for the caller's own space sends the body it sent before
+ * the shared space existed.
+ */
+export function spaceMember(
+  space: DataSpaceName | undefined,
+): Record<string, unknown> {
+  return space === 'shared' ? { space } : {};
 }
 
 /** A request body: the view's secret, then what the call adds. */
