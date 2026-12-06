@@ -458,9 +458,10 @@ user, whose last row of the artifact it is. The upgrade to schema 19 runs
 with foreign keys off, as the job rebuilds do (decision 0057 rule 14), so a
 row an older file holds whose key does not resolve is kept, and the step may
 break no key that was whole. Contract 0.34.0 adds the three kinds to the
-wire `ChangeKind`; the TypeScript client knows them, and the web workspace,
-which has no sharing yet (S02h), takes each as news of the artifact to read
-again, as it does a kind it does not know. Behavioural tests over a real
+wire `ChangeKind`; the TypeScript client knows them, and the web workspace
+takes each as news of the artifact to read again, as it does a kind it does
+not know (since S02h that read includes the caller's role and the Sharing
+list). Behavioural tests over a real
 database (`crates/artifree-providers/tests/access_feed.rs`) and of the web
 reducer (`scripts/tests/access-change-reducer.test.mjs`) fail when each
 guard is broken. A purge deletes the member records before it records
