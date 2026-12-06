@@ -20,10 +20,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use artifree_contracts::api::{
     ContentEncoding, CreateArtifactRequest, CreateRuntimeViewRequest, DataSpaceName,
-    DataWriteResponse, ErrorCode, FileChange, FileUpload, JsonValue, RuntimeAssetListRequest,
-    RuntimeAssetReadRequest, RuntimeAssetUploadRequest, RuntimeDataReadRequest,
-    RuntimeDataSetRequest, RuntimeView, SaveRevisionRequest, SetDataRequest,
-    SetRuntimeGrantRequest, UploadAssetResponse,
+    DataWriteResponse, ErrorCode, FileChange, FileUpload, JsonValue, RuntimeAssetDeleteRequest,
+    RuntimeAssetDownloadRequest, RuntimeAssetListRequest, RuntimeAssetReadRequest,
+    RuntimeAssetUploadRequest, RuntimeDataReadRequest, RuntimeDataSetRequest, RuntimeView,
+    SaveRevisionRequest, SetDataRequest, SetRuntimeGrantRequest, UploadAssetResponse,
 };
 use artifree_domain::access::{Role, Space};
 use artifree_domain::identity::{ActorId, ArtifactId, StateGeneration};
@@ -48,7 +48,13 @@ const SEED: &str = r#"{"a":1}"#;
 /// The value a frame's `data.set` stores.
 const WRITTEN: &str = r#"{"a":2}"#;
 /// The capabilities every fixture declares and every frame is granted.
-const CAPABILITIES: [&str; 4] = ["assets.read", "assets.write", "data.read", "data.write"];
+const CAPABILITIES: [&str; 5] = [
+    "assets.download",
+    "assets.read",
+    "assets.write",
+    "data.read",
+    "data.write",
+];
 
 /// Gives every view a new identifier: a user's newer view of an artifact
 /// replaces the older one, and an identifier is not reused.
@@ -136,7 +142,7 @@ impl People {
 fn manifest(writers: Option<&str>) -> String {
     let shared = writers.map_or_else(String::new, |writers| format!(r#","shared":"{writers}""#));
     format!(
-        r#"{{"sdk":"artifree.app.v1","capabilities":["assets.read","assets.write","data.read","data.write"]{shared}}}"#
+        r#"{{"sdk":"artifree.app.v1","capabilities":["assets.download","assets.read","assets.write","data.read","data.write"]{shared}}}"#
     )
 }
 
@@ -334,7 +340,7 @@ async fn open_view(
     .map_err(|error| error.body.message)?;
     assert_eq!(
         view.granted, CAPABILITIES,
-        "every role is granted these four"
+        "every role is granted these five"
     );
     let path = view
         .url
@@ -455,6 +461,35 @@ async fn frame_list(
     .await?;
     let ids = listing.assets.into_iter().map(|asset| asset.id).collect();
     Ok((listing.asset_version, ids))
+}
+
+/// The frame's delete of `asset` from `space` at asset version `base`;
+/// whether it removed the asset.
+async fn frame_delete(
+    state: &AppState,
+    actor: &ActorId,
+    view: &RuntimeView,
+    space: Space,
+    (retry, base, asset): (&str, u64, &str),
+) -> Result<bool, ApiError> {
+    let request = RuntimeAssetDeleteRequest {
+        initialization: view.initialization.clone(),
+        space: named(space),
+        retry_id: retry.into(),
+        base_asset_version: base,
+        asset_id: asset.into(),
+    };
+    let receipt = runtime_assets::delete(state, &frame_call(actor, view), &request).await?;
+    Ok(receipt.deleted)
+}
+
+/// The frame's request to download `asset` from `space`.
+fn download_request(view: &RuntimeView, space: Space, asset: &str) -> RuntimeAssetDownloadRequest {
+    RuntimeAssetDownloadRequest {
+        initialization: view.initialization.clone(),
+        space: named(space),
+        asset_id: asset.into(),
+    }
 }
 
 /// The refusal the call must give: `status` with `code`, and nothing else.
@@ -661,6 +696,104 @@ fn a_viewers_frame_reads_shared_assets_but_may_not_upload_them() -> Result<(), B
         }
         let after = frame_list(&state, &people.viewer, &viewer, Space::Shared).await;
         assert_eq!(after.map_err(|error| error.body.message)?.0, base);
+        Ok(())
+    })
+}
+
+/// Decision 0060 rules 3, 10 and 13: under `editors`, a viewer's frame may not
+/// delete a shared asset (`403`, nothing removed) and an editor's may; each
+/// shared write that changed the space wakes the change streams, and an own
+/// upload does not.
+#[test]
+fn only_a_writers_frame_deletes_shared_assets_and_each_change_wakes_the_streams()
+-> Result<(), Box<dyn Error>> {
+    let directory = TestDirectory::new()?;
+    let state = test_state(&directory)?;
+    on_one_blocking_thread(async {
+        let people = People::register(&state)?;
+        let artifact = shared_artifact(&directory, &state, &people, "editors").await?;
+        let editor = open_view(&state, &people.editor, &artifact, 1).await?;
+        let mut wake = state.feed().wakeups();
+        wake.borrow_and_update();
+        let own = ("editor-own", 0, "text/plain");
+        frame_upload(&state, &people.editor, &editor, Space::Own, own)
+            .await
+            .map_err(|error| error.body.message)?;
+        assert!(!wake.has_changed()?, "an own upload records no feed row");
+        let shared = ("editor-1", 0, "text/plain");
+        let uploaded = frame_upload(&state, &people.editor, &editor, Space::Shared, shared)
+            .await
+            .map_err(|error| error.body.message)?;
+        assert!(wake.has_changed()?, "a shared upload wakes the streams");
+        wake.borrow_and_update();
+        let (base, id) = (uploaded.asset_version, uploaded.asset.id.as_str());
+        let viewer = open_view(&state, &people.viewer, &artifact, 1).await?;
+        let refused = frame_delete(
+            &state,
+            &people.viewer,
+            &viewer,
+            Space::Shared,
+            ("viewer-1", base, id),
+        );
+        refusal(refused.await, StatusCode::FORBIDDEN, ErrorCode::Forbidden)?;
+        assert!(!wake.has_changed()?, "a refused delete wakes nothing");
+        let listed = frame_list(&state, &people.viewer, &viewer, Space::Shared).await;
+        assert_eq!(
+            listed.map_err(|error| error.body.message)?,
+            (base, vec![id.to_owned()])
+        );
+        let deleted = frame_delete(
+            &state,
+            &people.editor,
+            &editor,
+            Space::Shared,
+            ("editor-2", base, id),
+        )
+        .await
+        .map_err(|error| error.body.message)?;
+        assert!(deleted, "the editor's frame removes the shared asset");
+        assert!(
+            wake.has_changed()?,
+            "a shared delete that removed an asset wakes the streams"
+        );
+        let after = frame_list(&state, &people.viewer, &viewer, Space::Shared).await;
+        assert!(after.map_err(|error| error.body.message)?.1.is_empty());
+        Ok(())
+    })
+}
+
+/// Decision 0060 rules 3 and 10: a viewer's frame offers and downloads a shared
+/// asset through `assets.download`, and the same identifier in its own space is
+/// an asset that space does not hold.
+#[test]
+fn a_viewers_frame_downloads_a_shared_asset() -> Result<(), Box<dyn Error>> {
+    let directory = TestDirectory::new()?;
+    let state = test_state(&directory)?;
+    on_one_blocking_thread(async {
+        let people = People::register(&state)?;
+        let artifact = shared_artifact(&directory, &state, &people, "editors").await?;
+        let editor = open_view(&state, &people.editor, &artifact, 1).await?;
+        let upload = ("editor-1", 0, "text/plain");
+        let uploaded = frame_upload(&state, &people.editor, &editor, Space::Shared, upload)
+            .await
+            .map_err(|error| error.body.message)?;
+        let id = uploaded.asset.id.as_str();
+        let viewer = open_view(&state, &people.viewer, &artifact, 1).await?;
+        let call = frame_call(&people.viewer, &viewer);
+        let shared = download_request(&viewer, Space::Shared, id);
+        let offer = runtime_assets::offer(&state, &call, &shared)
+            .await
+            .map_err(|error| error.body.message)?;
+        assert_eq!((offer.asset_id.as_str(), offer.size), (id, 5));
+        let download = runtime_assets::download(&state, &call, &shared)
+            .await
+            .map_err(|error| error.body.message)?;
+        assert_eq!(download.bytes, b"hello");
+        let own = download_request(&viewer, Space::Own, id);
+        let missing = runtime_assets::offer(&state, &call, &own).await;
+        refusal(missing, StatusCode::NOT_FOUND, ErrorCode::NotFound)?;
+        let missing = runtime_assets::download(&state, &call, &own).await;
+        refusal(missing, StatusCode::NOT_FOUND, ErrorCode::NotFound)?;
         Ok(())
     })
 }

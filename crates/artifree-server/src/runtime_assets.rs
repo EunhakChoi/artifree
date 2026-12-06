@@ -74,8 +74,8 @@ use crate::runtime_source::{
 /// client holds exactly (decision 0032).
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// The asset space of the artifact a view is bound to, with its version and
-/// totals. Assets are not part of a source revision, so the listing is the
+/// The asset space of the artifact a view is bound to, the caller's or, when
+/// `request.space` names it, the shared one, with its version and totals. Assets are not part of a source revision, so the listing is the
 /// artifact's current asset space; a view whose artifact head moved past its
 /// pinned revision is still refused as stale (`409`), as for source reads.
 pub(crate) async fn list(
@@ -296,7 +296,9 @@ fn asset_file_name(id: &AssetId, stored_content_type: &str) -> String {
 
 /// Uploads one asset to the artifact a view is bound to, for the frame, and
 /// answers with its metadata. The checks run in this order: the binding, the
-/// grant and the source head; the retry identity; the base version; the media
+/// grant and the source head; for the shared space, the caller's access, the
+/// head's declaration and the writer role it names (decision 0060 rules 4 and
+/// 10); the retry identity; the base version; the media
 /// type; and the decoded size, which is judged on the base64 text before
 /// anything is decoded.
 pub(crate) async fn upload(

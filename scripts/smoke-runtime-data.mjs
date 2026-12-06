@@ -31,7 +31,7 @@ import { api, raw } from './smoke-workspace.mjs';
 const ALLOW = 'Allow app data reading';
 // The warning the workspace shows beside the control (decision 0053, rule 3).
 const WARNING =
-  'Allowing this lets the app read the application data saved for this artifact. The preview is not isolated from the network, so the app could send what it reads elsewhere.';
+  'Allowing this lets the app read the application data saved for you in this artifact and, if the artifact declares a shared space, the shared data every member sees. The preview is not isolated from the network, so the app could send what it reads elsewhere.';
 // What the owner stores at `notes`, written out here rather than read back
 // from the code under test.
 const NOTES = { greeting: 'hello', count: 2 };

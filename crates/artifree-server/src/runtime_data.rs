@@ -50,7 +50,8 @@ use crate::runtime_policy::Capability;
 use crate::runtime_source::{Authorized, FrameCall, HeldCall, authorize, still_permitted};
 
 /// The value at `request.path` of the caller's data space of the artifact a
-/// view is bound to, as canonical JSON text. A path with nothing at it, or one
+/// view is bound to, or of its shared space when `request.space` names it
+/// (decision 0060 rule 10), as canonical JSON text. A path with nothing at it, or one
 /// that goes through a value that is not an object, is a successful read with
 /// `exists` false and no value (decision 0031, rule 5).
 pub(crate) async fn read(
@@ -88,7 +89,9 @@ pub(crate) async fn read(
 }
 
 /// Replaces the value at `request.path` of the caller's data space of the
-/// artifact a view is bound to, for a frame with the `data.write` grant. `null`
+/// artifact a view is bound to, or of its shared space when `request.space`
+/// names it and the caller's role may write it, for a frame with the
+/// `data.write` grant. `null`
 /// is stored as a value. The answer is the owner's [`DataWriteResponse`]
 /// (decision 0031).
 pub(crate) async fn set(
@@ -96,8 +99,9 @@ pub(crate) async fn set(
     call: &FrameCall<'_>,
     request: &RuntimeDataSetRequest,
 ) -> Result<DataWriteResponse, ApiError> {
-    // Authorization first, so a caller without a binding or the grant learns
-    // nothing from how its arguments were judged.
+    // Authorization first, so a caller without a binding, the grant or, for
+    // the shared space, the writer role learns nothing from how its arguments
+    // were judged (decision 0060 rule 4).
     let (granted, space) = authorize_write(state, call, request.space).await?;
     let path = data_path("path", &request.path)?;
     let key = RequestKey::runtime_data_write(
@@ -121,8 +125,8 @@ pub(crate) async fn set(
 }
 
 /// Applies the JSON Merge Patch in `request.patch` at `request.path` of the
-/// caller's data space of the artifact a view is bound to, for a frame with the
-/// `data.write` grant (RFC 7396, decision 0031). The answer is the owner's
+/// caller's data space of the artifact a view is bound to, or of its shared
+/// space as for [`set`], for a frame with the `data.write` grant (RFC 7396, decision 0031). The answer is the owner's
 /// [`DataWriteResponse`].
 pub(crate) async fn update(
     state: &AppState,
@@ -153,7 +157,8 @@ pub(crate) async fn update(
 }
 
 /// Removes the value at `request.path` of the caller's data space of the
-/// artifact a view is bound to, for a frame with the `data.write` grant. A path
+/// artifact a view is bound to, or of its shared space as for [`set`], for a
+/// frame with the `data.write` grant. A path
 /// with nothing at it changes nothing. The answer is the owner's
 /// [`DataWriteResponse`].
 pub(crate) async fn remove(

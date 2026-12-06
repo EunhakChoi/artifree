@@ -218,7 +218,6 @@ fn frame_call<'a>(actor: &'a ActorId, view: &'a RuntimeView) -> FrameCall<'a> {
     }
 }
 
-/// The first 1,024 bytes of `asset`, asked for through `view`.
 /// The listing request of a frame call, for the caller's own space.
 fn list_request(call: &FrameCall<'_>) -> RuntimeAssetListRequest {
     RuntimeAssetListRequest {
@@ -227,6 +226,7 @@ fn list_request(call: &FrameCall<'_>) -> RuntimeAssetListRequest {
     }
 }
 
+/// The first 1,024 bytes of `asset`, asked for through `view`.
 fn read_request(view: &RuntimeView, asset: &str) -> RuntimeAssetReadRequest {
     RuntimeAssetReadRequest {
         initialization: view.initialization.clone(),

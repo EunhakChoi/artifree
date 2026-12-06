@@ -187,12 +187,6 @@ function isBaseVersion(value: unknown): value is number {
 }
 
 /**
- * Copies the own data properties of an argument a page passed, or returns
- * undefined. Page script can pass anything: a primitive, an array, a getter,
- * a proxy, a revoked proxy. Each property is read once, so what is validated
- * is what is sent. Nothing here throws.
- */
-/**
  * The `space` member a data or asset message carries for `space`: none for the
  * user's own space (absent or `'own'`), `{ space: 'shared' }` for the shared
  * one (decision 0060 rule 10), or undefined when `space` names neither. Only
@@ -206,6 +200,12 @@ function spaceMember(
   return space === 'shared' ? { space: 'shared' } : undefined;
 }
 
+/**
+ * Copies the own data properties of an argument a page passed, or returns
+ * undefined. Page script can pass anything: a primitive, an array, a getter,
+ * a proxy, a revoked proxy. Each property is read once, so what is validated
+ * is what is sent. Nothing here throws.
+ */
 function argument(
   value: unknown,
   allowed: readonly string[],
