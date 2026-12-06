@@ -19,7 +19,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { AccessPanel } from './access-panel';
+import { AccessPanel, useAccessWrites } from './access-panel';
 import type { ArtifactChanges } from './artifact-changes';
 import { AssetPanel } from './asset-panel';
 import { AssetOutcome } from './asset-writes-view';
@@ -219,6 +219,9 @@ export function ArtifactDetail({
   // They live here, so an attempt whose outcome is unknown outlives the
   // assets tab and can still be retried as it was.
   const assetWrites = useAssetWrites(client, artifactId, resets);
+  // Changes of access have their own version and gate (decision 0060 rule
+  // 6), kept here for the same reason.
+  const accessWrites = useAccessWrites(client, artifactId, resets);
   const assetsPending = assetWrites.held !== undefined || assetWrites.sending;
   useEffect(() => {
     onAssetsPendingChange(assetsPending);
@@ -504,6 +507,7 @@ export function ArtifactDetail({
                   mayManage={offers.access}
                   resets={resets}
                   changes={unknownChanges}
+                  writes={accessWrites}
                 />
               )}
             </TabsContent>

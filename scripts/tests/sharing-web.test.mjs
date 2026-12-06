@@ -24,8 +24,10 @@ const {
   inView,
   isFiltered,
   isView,
+  listsEveryShared,
   memberRole,
   offersFor,
+  othersAfter,
   queryKey,
   roleName,
   viewOf,
@@ -100,4 +102,28 @@ test("Only another user's artifact names the caller's role in it", () => {
     ['owner', 'editor', 'viewer'].map((role) => roleName(role)),
     ['Owner', 'Editor', 'Viewer'],
   );
+});
+
+test('Only the shared view without a search lists every artifact shared with the caller', () => {
+  const shared = inView(ALL_ARTIFACTS, 'shared');
+  assert.equal(listsEveryShared(shared), true);
+  assert.equal(listsEveryShared({ ...shared, search: 'plan' }), false);
+  for (const view of ['all', 'pinned', 'unpinned', 'trash'])
+    assert.equal(listsEveryShared(inView(shared, view)), false, view);
+});
+
+test("The page remembers which listed artifacts are another user's", () => {
+  const none = new Set();
+  const first = othersAfter(none, [
+    { id: 'a', role: 'viewer' },
+    { id: 'b', role: 'owner' },
+    { id: 'c', role: 'editor' },
+    { id: 'd' },
+  ]);
+  assert.deepEqual([...first].sort(), ['a', 'c']);
+  // A later list that leaves one out keeps it; one that shows it as the
+  // caller's own removes it; nothing moved returns the same set.
+  const later = othersAfter(first, [{ id: 'c', role: 'owner' }]);
+  assert.deepEqual([...later], ['a']);
+  assert.equal(othersAfter(later, [{ id: 'a', role: 'editor' }]), later);
 });

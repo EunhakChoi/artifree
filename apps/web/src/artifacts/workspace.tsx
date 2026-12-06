@@ -18,7 +18,14 @@ import {
 } from '@/components/ui/empty';
 import { ArtifactDetail } from './artifact-detail';
 import { ArtifactNav, ListControls, readArtifacts } from './artifact-list';
-import { emptiness, inView, isFiltered, queryKey } from './list-query';
+import {
+  emptiness,
+  inView,
+  isFiltered,
+  listsEveryShared,
+  queryKey,
+} from './list-query';
+import { othersAfter } from './role-offers';
 import { START, navigate, opened } from './navigation';
 import type { NavigationEvent } from './navigation';
 import { ConnectForm } from './connect-form';
@@ -299,6 +306,7 @@ function WorkspaceBody({
         // Only a complete list without filters shows every artifact, so
         // only it can tell that one no longer exists.
         everything: listed.complete && !isFiltered(query),
+        everyShared: listed.complete && listsEveryShared(query),
         complete: listed.complete,
         epoch,
         resets,
@@ -316,6 +324,15 @@ function WorkspaceBody({
   useEffect(() => {
     if (fresh !== undefined) learn(fresh.epoch, fresh.list);
   }, [fresh, learn]);
+  // The artifacts a list showed as another user's, so a complete list of
+  // those shared with the caller can tell that access to one ended
+  // (decision 0060 rule 15).
+  const [others, setOthers] = useState<{
+    readonly from: typeof fresh;
+    readonly ids: ReadonlySet<string>;
+  }>(() => ({ from: undefined, ids: new Set<string>() }));
+  if (fresh !== undefined && others.from !== fresh)
+    setOthers({ from: fresh, ids: othersAfter(others.ids, fresh.list) });
   const lastList =
     artifacts.status === 'ready'
       ? artifacts.value
@@ -343,6 +360,7 @@ function WorkspaceBody({
     trashShown: query.deleted,
     unsaved: locked,
     inTrash,
+    shared: (id) => others.ids.has(id),
     fresh,
     listed,
   });

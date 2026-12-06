@@ -48,51 +48,25 @@ function isMemberRole(value: string): value is MemberRole {
   return value === 'editor' || value === 'viewer';
 }
 
-interface AccessPanelProps {
-  client: ArtifreeClient;
-  artifactId: string;
-  /**
-   * Whether the caller may grant, change and revoke roles: the owner only
-   * (decision 0060 rule 3). Every member reads the list.
-   */
-  mayManage: boolean;
-  /** How often the server's data may have been replaced so far. */
-  resets: number;
-  /**
-   * Changes of the artifact the client takes as unknown, which include the
-   * changes of its access (rule 14); each reads the list again.
-   */
-  changes: number;
-}
-
 /**
- * Who may reach the artifact: its owner and its members with their roles
- * (decision 0060 rules 6 and 8). The owner grants a role to a user id,
- * changes a member's role and revokes it here; each change names the access
- * version the list was read at, so a change made elsewhere meanwhile is
- * refused and the list read again.
+ * The page's changes of access (decision 0060 rule 6), kept above the
+ * Sharing tab like the page's other conditional writes, so what the gate
+ * learned and a change's key outlive the tab. Each change that ends reads
+ * the list again, and one that was made is learned as known, so no change
+ * is prepared from a list read before it.
  */
-export function AccessPanel({
-  client,
-  artifactId,
-  mayManage,
-  resets,
-  changes,
-}: AccessPanelProps) {
-  const [generation, setGeneration] = useState(0);
-  const reload = () => setGeneration((value) => value + 1);
-  const read = useRequest<Read>(
-    `${artifactId}:${generation}:${changes}:${resets}`,
-    async (signal) => ({
-      access: await readAccess(client, artifactId, { signal }),
-      resets,
-    }),
-    { keepPrevious: true },
-  );
-  const [user, setUser] = useState('');
-  const [role, setRole] = useState<MemberRole>('viewer');
-  const [confirming, setConfirming] = useState<string>();
+export function useAccessWrites(
+  client: ArtifreeClient,
+  artifactId: string,
+  /** How often the server's data may have been replaced so far. */
+  resets: number,
+) {
   const gate = useWriteGate(resets);
+  const [learned, setLearned] = useState<{
+    readonly version: number;
+    readonly resets: number;
+  }>();
+  const [ended, setEnded] = useState(0);
   const change = useConditionalWrite({
     gate,
     send: (request: AccessRequest, idempotencyKey: string) =>
@@ -115,13 +89,74 @@ export function AccessPanel({
     conflict: 'access_conflict',
     current: (error) => error.currentAccessVersion,
     onDone: (result) => {
-      // The id typed for a grant is used; one typed meanwhile for another
-      // user stays.
-      setUser((typed) => (typed.trim() === result.user_id ? '' : typed));
-      reload();
+      setLearned({ version: result.access_version, resets });
+      setEnded((value) => value + 1);
     },
-    onConflict: reload,
+    onConflict: () => setEnded((value) => value + 1),
   });
+  return {
+    gate,
+    change,
+    /** The access version the page's last change left, if still current. */
+    known:
+      learned !== undefined && learned.resets === resets
+        ? learned.version
+        : undefined,
+    /** How many changes ended; each reads the list again. */
+    ended,
+  };
+}
+
+export type AccessWrites = ReturnType<typeof useAccessWrites>;
+
+interface AccessPanelProps {
+  client: ArtifreeClient;
+  artifactId: string;
+  /**
+   * Whether the caller may grant, change and revoke roles: the owner only
+   * (decision 0060 rule 3). Every member reads the list.
+   */
+  mayManage: boolean;
+  /** How often the server's data may have been replaced so far. */
+  resets: number;
+  /**
+   * Changes of the artifact the client takes as unknown, which include the
+   * changes of its access (rule 14); each reads the list again.
+   */
+  changes: number;
+  /** The page's changes of access, from `useAccessWrites`. */
+  writes: AccessWrites;
+}
+
+/**
+ * Who may reach the artifact: its owner and its members with their roles
+ * (decision 0060 rules 6 and 8). The owner grants a role to a user id,
+ * changes a member's role and revokes it here; each change names the access
+ * version the list was read at, so a change made elsewhere meanwhile is
+ * refused and the list read again.
+ */
+export function AccessPanel({
+  client,
+  artifactId,
+  mayManage,
+  resets,
+  changes,
+  writes,
+}: AccessPanelProps) {
+  const [generation, setGeneration] = useState(0);
+  const reload = () => setGeneration((value) => value + 1);
+  const read = useRequest<Read>(
+    `${artifactId}:${generation}:${writes.ended}:${changes}:${resets}`,
+    async (signal) => ({
+      access: await readAccess(client, artifactId, { signal }),
+      resets,
+    }),
+    { keepPrevious: true },
+  );
+  const [user, setUser] = useState('');
+  const [role, setRole] = useState<MemberRole>('viewer');
+  const [confirming, setConfirming] = useState<string>();
+  const { gate, change } = writes;
   const shown =
     read.status === 'ready'
       ? read.value
@@ -147,17 +182,31 @@ export function AccessPanel({
     );
   const { access } = shown;
   const base = access.access_version;
-  const waiting = gate.wait(base, undefined, shown.resets);
+  const waiting = gate.wait(base, writes.known, shown.resets);
   const held = waiting !== undefined || change.state.status === 'sending';
+  // Once the list shows another version than a lost change was prepared
+  // against, it shows what that change did.
+  const outcome =
+    change.state.status === 'failed' &&
+    change.state.unknown &&
+    change.state.base !== base
+      ? { status: 'idle' as const }
+      : change.state;
   const send = (request: AccessRequest) => {
     setConfirming(undefined);
     void change.write(request);
   };
+  async function share(id: string): Promise<void> {
+    setConfirming(undefined);
+    const result = await change.write({ kind: 'grant', user: id, role, base });
+    // The id typed for this grant is used; one typed meanwhile stays.
+    if (result === 'done')
+      setUser((typed) => (typed.trim() === id ? '' : typed));
+  }
   function grant(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const id = user.trim();
-    if (id === '') return;
-    send({ kind: 'grant', user: id, role, base });
+    if (id !== '') void share(id);
   }
   return (
     <div className="flex flex-col gap-4">
@@ -194,7 +243,7 @@ export function AccessPanel({
             {mayManage ? (
               <>
                 <NativeSelect
-                  aria-label={`Role of ${member.label}`}
+                  aria-label={`Role of ${member.label} (${member.id})`}
                   value={member.role}
                   disabled={held}
                   onChange={(event) => {
@@ -217,6 +266,7 @@ export function AccessPanel({
                       type="button"
                       variant="destructive"
                       size="sm"
+                      aria-label={`Remove ${member.label} (${member.id})`}
                       disabled={held}
                       onClick={() =>
                         send({ kind: 'revoke', user: member.id, base })
@@ -238,6 +288,7 @@ export function AccessPanel({
                     type="button"
                     variant="outline"
                     size="sm"
+                    aria-label={`Remove access of ${member.label} (${member.id})`}
                     disabled={held}
                     onClick={() => setConfirming(member.id)}
                   >
@@ -306,7 +357,7 @@ export function AccessPanel({
         </p>
       )}
       <WriteNotice
-        state={change.state}
+        state={outcome}
         action="change who may reach it"
         changed={CHANGED}
         behind={false}

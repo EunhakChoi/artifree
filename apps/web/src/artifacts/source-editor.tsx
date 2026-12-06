@@ -245,18 +245,23 @@ export function SourcePanel({
   const replaced = base !== undefined && (unmatched || base.resets !== resets);
   const stale = unmatched ? UNMATCHED : REPLACED;
   const saving = save.status === 'saving';
-  const allowance: Allowance =
+  // What the page's state allows, whatever the caller's role. A handoff
+  // needs only this: every role may stage saved source for its agents
+  // (decision 0060 rule 3).
+  const unrestricted: Allowance =
     saving || clearing || endFailure !== undefined
       ? { level: 'none', why: 'A save of this draft is in progress.' }
       : reloading
         ? { level: 'none', why: 'A newer revision is loading.' }
-        : !mayCommit
-          ? { level: 'none', why: READ_ONLY }
-          : replaced
-            ? { level: 'text', why: stale }
-            : inTrash
-              ? { level: 'text', why: 'The artifact is in the trash.' }
-              : ALL;
+        : replaced
+          ? { level: 'text', why: stale }
+          : inTrash
+            ? { level: 'text', why: 'The artifact is in the trash.' }
+            : ALL;
+  const allowance: Allowance =
+    mayCommit || unrestricted.level === 'none'
+      ? unrestricted
+      : { level: 'none', why: READ_ONLY };
   // A file of the base revision is read unless the server refuses every
   // read (0014) or the number may name other content (0011, 0018).
   const unreadable = replaced
@@ -574,7 +579,7 @@ export function SourcePanel({
               onStage={
                 !changed &&
                 !unsaved &&
-                free &&
+                unrestricted.level === 'all' &&
                 !outdated &&
                 !reloading &&
                 selected.change === undefined &&
@@ -771,7 +776,7 @@ export function SourcePanel({
               cannot be read there. A viewer's kept draft can only be
               discarded. */}
           {changed &&
-          (allowance.level !== 'none' || !mayCommit) &&
+          unrestricted.level !== 'none' &&
           (!outdated || inTrash || !mayCommit) ? (
             <Button
               type="button"
@@ -1263,7 +1268,8 @@ function TextEditor({
         spellCheck={false}
         value={text}
         readOnly={locked}
-        aria-busy={locked}
+        // A role that may not change the source is not waiting for anything.
+        aria-busy={allowance.level === 'none' && allowance.why !== READ_ONLY}
         onChange={(event) => setRefusal(onChange(event.target.value))}
       />
       {onStage === undefined ? null : (

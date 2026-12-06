@@ -75,6 +75,14 @@ export async function checkSharing({
     await expect(
       theirs.getByRole('button', { name: 'Save revision' }),
     ).toHaveCount(0);
+    // Its source is read only, not busy, and it still stages saved source
+    // for its agents, which every role may (rule 3).
+    const source = theirs.locator('#source-editor');
+    await expect(source).toHaveAttribute('readonly', '');
+    await expect(source).not.toHaveAttribute('aria-busy', 'true');
+    await expect(
+      theirs.getByRole('button', { name: 'Stage selection for agent' }),
+    ).toBeVisible();
     await theirs.getByRole('tab', { name: 'Jobs' }).click();
     await expect(
       theirs.getByRole('button', { name: /^Verify revision/ }),
@@ -96,7 +104,8 @@ export async function checkSharing({
       theirs.getByRole('button', { name: 'Move to trash' }),
     ).toHaveCount(0);
 
-    // A revocation takes the artifact out of the member's list.
+    // A revocation takes the artifact out of the member's list and closes
+    // the member's open view of it (rule 15).
     await sharing.getByRole('button', { name: 'Remove access' }).click();
     await sharing.getByRole('button', { name: `Remove ${label}` }).click();
     await expect(
@@ -104,6 +113,9 @@ export async function checkSharing({
     ).toBeVisible();
     await expect(row).toHaveCount(0);
     await expect(theirs.getByText('Nothing is shared with you.')).toBeVisible();
+    await expect(
+      theirs.getByRole('heading', { name: title, exact: true }),
+    ).toHaveCount(0);
     assert.deepEqual(errors, [], 'no page error while sharing');
     return { status: 'passed', artifact: artifact.id };
   } finally {

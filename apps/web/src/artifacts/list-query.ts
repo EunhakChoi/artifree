@@ -44,6 +44,20 @@ export function isFiltered(query: ListQuery): boolean {
   );
 }
 
+/**
+ * Whether `query` shows every artifact shared with the caller: the shared
+ * view without a search. Such a list can tell that access to an open one
+ * ended (decision 0060 rule 15).
+ */
+export function listsEveryShared(query: ListQuery): boolean {
+  return (
+    query.shared &&
+    query.search === '' &&
+    query.pinned === undefined &&
+    !query.deleted
+  );
+}
+
 /** A query's identity, for request keys. */
 export function queryKey(query: ListQuery): string {
   return JSON.stringify([

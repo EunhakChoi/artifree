@@ -63,6 +63,29 @@ export function memberRole(
   return role === 'editor' || role === 'viewer' ? role : undefined;
 }
 
+/**
+ * The ids a list showed as another user's, after one more list: an
+ * artifact listed with a member's role is added, one listed as the
+ * caller's own is removed, and the set is returned unchanged when nothing
+ * moved.
+ */
+export function othersAfter(
+  known: ReadonlySet<string>,
+  list: readonly {
+    readonly id: string;
+    readonly role?: CallerRole | null;
+  }[],
+): ReadonlySet<string> {
+  const next = new Set(known);
+  for (const { id, role } of list) {
+    if (memberRole(role) !== undefined) next.add(id);
+    else if (role === 'owner') next.delete(id);
+  }
+  return next.size === known.size && [...next].every((id) => known.has(id))
+    ? known
+    : next;
+}
+
 /** How the page names a role. */
 export function roleName(role: CallerRole): string {
   switch (role) {
