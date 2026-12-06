@@ -12,7 +12,7 @@ import {
 } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -60,11 +60,28 @@ function pack(outDir, dir = webDir) {
   return buildReleasePackage({ root, target, binary, webDir: dir, outDir });
 }
 
+let shared;
+
+/**
+ * The package of the default inputs, built once: packing takes seconds, and
+ * the checks that use it only read, unpack or copy its archive, never change it.
+ */
+function sharedPackage() {
+  shared ??= pack(join(scratch, 'out-shared')).then(async (built) => {
+    // Read-only, so a test that writes to the shared archive fails at once
+    // instead of corrupting the tests that run after it.
+    await chmod(built.archive, 0o444);
+    await chmod(built.checksum, 0o444);
+    return built;
+  });
+  return shared;
+}
+
 test(
   'an unpacked release package starts, saves, restarts, and refuses bad startup',
   options,
   async () => {
-    const built = await pack(join(scratch, 'out-run'));
+    const built = await sharedPackage();
     const summary = await verifyRelease(built.archive);
     assert.deepEqual(summary, {
       buildProfiles: target === 'linux-x64' ? ['react-v1'] : [],
@@ -74,7 +91,7 @@ test(
 );
 
 test('the same inputs produce the same archive bytes', options, async () => {
-  const first = await pack(join(scratch, 'out-a'));
+  const first = await sharedPackage();
   const second = await pack(join(scratch, 'out-b'));
   assert.deepEqual(
     await readFile(first.archive),
@@ -90,7 +107,7 @@ test(
   'the manifest check rejects a changed, added, or removed file',
   options,
   async () => {
-    const built = await pack(join(scratch, 'out-tamper'));
+    const built = await sharedPackage();
     const installRoot = join(scratch, 'tamper');
     await mkdir(installRoot);
     extract(built.archive, installRoot);
@@ -151,17 +168,24 @@ test('packaging refuses a binary of the wrong platform or format', () => {
 });
 
 test('the archive checksum rejects a changed archive', options, async () => {
-  const built = await pack(join(scratch, 'out-checksum'));
-  await verifyChecksum(built.archive);
-  const bytes = await readFile(built.archive);
+  const built = await sharedPackage();
+  const outDir = join(scratch, 'out-checksum');
+  await mkdir(outDir);
+  const archive = join(outDir, basename(built.archive));
+  await copyFile(built.archive, archive);
+  await copyFile(`${built.archive}.sha256`, `${archive}.sha256`);
+  // The copy keeps the shared archive's read-only mode.
+  await chmod(archive, 0o644);
+  await verifyChecksum(archive);
+  const bytes = await readFile(archive);
   bytes[bytes.length - 1] ^= 0xff;
-  await writeFile(built.archive, bytes);
-  await assert.rejects(verifyChecksum(built.archive), /checksum mismatch/);
+  await writeFile(archive, bytes);
+  await assert.rejects(verifyChecksum(archive), /checksum mismatch/);
 });
 
-/** Builds and unpacks a package; returns its directory and archive info. */
+/** Unpacks the shared package into a new directory named after `label`. */
 async function unpacked(label) {
-  const built = await pack(join(scratch, `out-${label}`));
+  const built = await sharedPackage();
   const installRoot = join(scratch, label);
   await mkdir(installRoot);
   extract(built.archive, installRoot);
@@ -242,7 +266,7 @@ test(
   'verification rejects an archive renamed away from its manifest',
   options,
   async () => {
-    const built = await pack(join(scratch, 'out-rename'));
+    const built = await sharedPackage();
     const renamed = join(
       scratch,
       built.archive.endsWith('.zip')
