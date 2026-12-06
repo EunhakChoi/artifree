@@ -1,4 +1,5 @@
 import type {
+  DataSpaceName,
   DataWriteResponse,
   RuntimeDataDeleteRequest,
   RuntimeDataSetRequest,
@@ -8,7 +9,13 @@ import type {
 } from '@artifree/contracts';
 import { ArtifreeApiError } from './errors.js';
 import { isCount, isRecord, parseDataWrite } from './responses.js';
-import { FRAME_ROUTES, frameBody, frameRoute } from './runtime-frame.js';
+import {
+  FRAME_ROUTES,
+  frameBody,
+  frameRoute,
+  isSpaceName,
+  spaceMember,
+} from './runtime-frame.js';
 import type { FrameRouteTail, FrameTransport } from './runtime-frame.js';
 import { MAX_DATA_READ_BYTES, MAX_DATA_WRITE_BYTES } from './runtime-limits.js';
 import { isRetryId } from './source-part.js';
@@ -87,19 +94,27 @@ export function parseRuntimeDataValue(
 }
 
 /**
- * The value at `path` of the view's artifact's application data, as JSON text.
- * The path is sent as given: the server judges its grammar (decision 0053,
- * rule 6), and this module checks only the answer.
+ * The value at `path` of the view's artifact's application data, as JSON text:
+ * the caller's own space, or the shared space when `space` is `'shared'`
+ * (decision 0060 rule 10). The path is sent as given: the server judges its
+ * grammar (decision 0053, rule 6), and this module checks only the answer. A
+ * space the client cannot name is refused before anything is sent.
  */
-export function readRuntimeData(
+export async function readRuntimeData(
   frame: FrameTransport,
   view: RuntimeView,
   path: string,
   signal: AbortSignal | undefined,
+  space?: DataSpaceName,
 ): Promise<RuntimeDataValue> {
+  if (!isSpaceName(space))
+    throw new ArtifreeApiError('The data read was not valid.', {
+      status: 0,
+      code: 'invalid_request',
+    });
   return frame.json(
     frameRoute(view, FRAME_ROUTES.dataRead),
-    frameBody(view, { path }),
+    frameBody(view, { path, ...spaceMember(space) }),
     (value) => parseRuntimeDataValue(value, view.artifact_id, path),
     signal,
   );
@@ -115,6 +130,8 @@ export interface RuntimeDataSetInput {
   readonly baseDataVersion: number;
   /** The retry identity: 8 to 36 ASCII letters, digits, `-` or `_`. */
   readonly retryId: string;
+  /** The space written: the caller's own unless `'shared'` (decision 0060). */
+  readonly space?: DataSpaceName | undefined;
 }
 
 /** What a frame asked to patch at one path, under its retry identity. */
@@ -127,6 +144,8 @@ export interface RuntimeDataUpdateInput {
   readonly baseDataVersion: number;
   /** The retry identity: 8 to 36 ASCII letters, digits, `-` or `_`. */
   readonly retryId: string;
+  /** The space written: the caller's own unless `'shared'` (decision 0060). */
+  readonly space?: DataSpaceName | undefined;
 }
 
 /** What a frame asked to remove at one path, under its retry identity. */
@@ -137,6 +156,8 @@ export interface RuntimeDataRemoveInput {
   readonly baseDataVersion: number;
   /** The retry identity: 8 to 36 ASCII letters, digits, `-` or `_`. */
   readonly retryId: string;
+  /** The space written: the caller's own unless `'shared'` (decision 0060). */
+  readonly space?: DataSpaceName | undefined;
 }
 
 /**
@@ -147,16 +168,21 @@ function isBaseVersion(value: unknown): value is number {
   return isCount(value) && value < Number.MAX_SAFE_INTEGER;
 }
 
-/** Whether a write names a string path, a retry identity and a base version. */
+/**
+ * Whether a write names a string path, a retry identity, a base version and a
+ * space the client can name.
+ */
 function isWriteRequest(
   path: unknown,
   retryId: unknown,
   baseDataVersion: unknown,
+  space: unknown,
 ): boolean {
   return (
     typeof path === 'string' &&
     isRetryId(retryId) &&
-    isBaseVersion(baseDataVersion)
+    isBaseVersion(baseDataVersion) &&
+    isSpaceName(space)
   );
 }
 
@@ -240,8 +266,11 @@ export async function setRuntimeData(
   input: RuntimeDataSetInput,
   signal: AbortSignal | undefined,
 ): Promise<DataWriteResponse> {
-  const { path, value, baseDataVersion, retryId } = input;
-  if (!isWriteRequest(path, retryId, baseDataVersion) || !isWriteText(value))
+  const { path, value, baseDataVersion, retryId, space } = input;
+  if (
+    !isWriteRequest(path, retryId, baseDataVersion, space) ||
+    !isWriteText(value)
+  )
     throw invalidWrite();
   const body: Omit<RuntimeDataSetRequest, 'initialization'> = {
     path,
@@ -253,7 +282,7 @@ export async function setRuntimeData(
     frame,
     view,
     FRAME_ROUTES.dataSet,
-    body,
+    { ...body, ...spaceMember(space) },
     { path, baseDataVersion },
     signal,
   );
@@ -269,8 +298,11 @@ export async function updateRuntimeData(
   input: RuntimeDataUpdateInput,
   signal: AbortSignal | undefined,
 ): Promise<DataWriteResponse> {
-  const { path, patch, baseDataVersion, retryId } = input;
-  if (!isWriteRequest(path, retryId, baseDataVersion) || !isWriteText(patch))
+  const { path, patch, baseDataVersion, retryId, space } = input;
+  if (
+    !isWriteRequest(path, retryId, baseDataVersion, space) ||
+    !isWriteText(patch)
+  )
     throw invalidWrite();
   const body: Omit<RuntimeDataUpdateRequest, 'initialization'> = {
     path,
@@ -282,7 +314,7 @@ export async function updateRuntimeData(
     frame,
     view,
     FRAME_ROUTES.dataUpdate,
-    body,
+    { ...body, ...spaceMember(space) },
     { path, baseDataVersion },
     signal,
   );
@@ -300,8 +332,9 @@ export async function removeRuntimeData(
   input: RuntimeDataRemoveInput,
   signal: AbortSignal | undefined,
 ): Promise<DataWriteResponse> {
-  const { path, baseDataVersion, retryId } = input;
-  if (!isWriteRequest(path, retryId, baseDataVersion)) throw invalidWrite();
+  const { path, baseDataVersion, retryId, space } = input;
+  if (!isWriteRequest(path, retryId, baseDataVersion, space))
+    throw invalidWrite();
   const body: Omit<RuntimeDataDeleteRequest, 'initialization'> = {
     path,
     base_data_version: baseDataVersion,
@@ -311,7 +344,7 @@ export async function removeRuntimeData(
     frame,
     view,
     FRAME_ROUTES.dataDelete,
-    body,
+    { ...body, ...spaceMember(space) },
     { path, baseDataVersion },
     signal,
   );

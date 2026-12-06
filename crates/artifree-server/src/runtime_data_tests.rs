@@ -231,6 +231,7 @@ fn frame_call<'a>(actor: &'a ActorId, view: &'a RuntimeView) -> FrameCall<'a> {
 fn read_body(view: &RuntimeView) -> RuntimeDataReadRequest {
     RuntimeDataReadRequest {
         initialization: view.initialization.clone(),
+        space: None,
         path: PROFILE_PATH.into(),
     }
 }

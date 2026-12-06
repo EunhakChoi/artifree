@@ -60,6 +60,36 @@ export const MAX_DATA_WRITE = 262_144;
 export const ASSET_ID = /^[0-9a-f]{64}$/;
 
 /**
+ * The key a data or asset call may carry to name the artifact's shared space
+ * (decision 0060 rule 10). Without it the call names the caller's own space.
+ */
+export const SPACE_KEYS: readonly string[] = ['space'];
+
+/**
+ * The space member of a data or asset call: none for the caller's own space,
+ * `{ space: 'shared' }` for the shared one, or undefined when the message
+ * names anything else. The SDK names only the shared space, so `'own'` is not
+ * a value a frame sends.
+ */
+export function spaceOf(
+  message: Message,
+): { readonly space?: 'shared' } | undefined {
+  if (!Object.hasOwn(message, 'space')) return {};
+  return message.space === 'shared' ? { space: 'shared' } : undefined;
+}
+
+/**
+ * The space member a parsed call passes on to the client: none for the
+ * caller's own space, so an own call passes exactly what it passed before the
+ * shared space existed.
+ */
+export function namedSpace(call: { readonly space?: 'shared' }): {
+  readonly space?: 'shared';
+} {
+  return call.space === undefined ? {} : { space: call.space };
+}
+
+/**
  * What a media type spelling looks like: `type/subtype` in lowercase letters,
  * digits and the punctuation RFC 6838 allows in a name. Only the client knows
  * which types an asset may have; this keeps the frame's value a spelling. It
@@ -146,6 +176,8 @@ export interface CallDescriptor<T extends string, F extends object> {
   readonly type: T;
   /** The keys a message of this type carries, and no others. */
   readonly keys: readonly string[];
+  /** Keys a message of this type may also carry; none when absent. */
+  readonly optionalKeys?: readonly string[];
   /**
    * The call changes something at the server. An adoption waits for it until
    * its request ends (decision 0054, rule 9).
@@ -179,6 +211,7 @@ export interface ParsedCall<C> {
 export interface CallEntry<C> {
   readonly type: string;
   readonly keys: readonly string[];
+  readonly optionalKeys: readonly string[];
   readonly parse: (message: Message, id: number) => ParsedCall<C> | undefined;
 }
 
@@ -192,6 +225,7 @@ export function defineCall<T extends string, F extends object>(
   return {
     type: descriptor.type,
     keys: descriptor.keys,
+    optionalKeys: descriptor.optionalKeys ?? [],
     parse(message, id) {
       const fields = descriptor.parse(message);
       if (fields === undefined) return undefined;

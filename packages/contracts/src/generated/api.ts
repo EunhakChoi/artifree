@@ -184,6 +184,10 @@ export type HandoffState = 'staged' | 'queued' | 'offered' | 'blocked' | 'acknow
  */
 export type RuntimeLifecycle = 'restart' | 'adopt';
 /**
+ * Which data space of an artifact a request names (decision 0060 rule 10).
+ */
+export type DataSpaceName = 'own' | 'shared';
+/**
  * What a runtime download offers the user.
  */
 export type RuntimeDownloadKind = 'file' | 'archive';
@@ -1237,6 +1241,13 @@ export interface RuntimeAssetListRequest {
    * Initialization secret issued with that view, never an account token.
    */
   initialization: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * Reads one part of one asset of the artifact a runtime view is bound to,
@@ -1262,6 +1273,13 @@ export interface RuntimeAssetReadRequest {
    * asset is refused; an offset at the end reads an empty final part.
    */
   offset: number;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * Exactly the bytes of one part of an asset, with what identifies the whole
@@ -1337,6 +1355,13 @@ export interface RuntimeAssetUploadRequest {
    * with another request is refused.
    */
   retry_id: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * Deletes one asset of the artifact a runtime view is bound to, on behalf of
@@ -1364,6 +1389,13 @@ export interface RuntimeAssetDeleteRequest {
    * ASCII letters, digits, `-` or `_`.
    */
   retry_id: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * Asks whether, or asks for, a download of one asset of the artifact a runtime
@@ -1384,6 +1416,13 @@ export interface RuntimeAssetDownloadRequest {
    * Initialization secret issued with that view, never an account token.
    */
   initialization: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * What a download of one asset would hand over, without any of its bytes. The
@@ -1424,6 +1463,13 @@ export interface RuntimeDataReadRequest {
    * the artifact's head (decision 0053, rule 8).
    */
   path: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * The value at one path of the calling user's application data for the
@@ -1490,6 +1536,13 @@ export interface RuntimeDataSetRequest {
    */
   retry_id: string;
   /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
+  /**
    * The new value as JSON text. A value and a patch travel as JSON text, in
    * both directions and through every layer (decision 0053, rule 5), and
    * are at most [`MAX_RUNTIME_DATA_WRITE_BYTES`] bytes, so at most that many
@@ -1534,6 +1587,13 @@ export interface RuntimeDataUpdateRequest {
    * another request is refused (decision 0053, rule 9).
    */
   retry_id: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * Removes the value at one path of the calling user's application data for the
@@ -1565,6 +1625,13 @@ export interface RuntimeDataDeleteRequest {
    * another request is refused (decision 0053, rule 9).
    */
   retry_id: string;
+  /**
+   * The space the call names (decision 0060 rule 10): the caller's own when
+   * absent, or the space the artifact's head revision declares. Every role
+   * reads the shared space; a write to it needs the writer role the
+   * declaration names, checked on each call and again where it commits.
+   */
+  space?: DataSpaceName | null;
 }
 /**
  * Asks whether, or asks for, a download of the pinned revision. The same

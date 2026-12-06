@@ -169,6 +169,18 @@ export interface SourceRuntime {
   write(request: SourceWriteRequest): Promise<WriteReceipt>;
 }
 
+/**
+ * Which data or asset space a call names (decision 0060 rule 10). `'own'`,
+ * the default, is the user's own space for this artifact, which no one else
+ * reads. `'shared'` is the space the artifact's manifest declares with
+ * `"shared": "editors"` or `"shared": "members"`: its owner and every member
+ * read it, and the declaration names who writes it. The grants that reach the
+ * user's own space reach the shared one too. A shared call of an artifact
+ * whose current revision declares no shared space is `not_found`, and a write
+ * by a user the declaration does not name is `forbidden`.
+ */
+export type SpaceName = 'own' | 'shared';
+
 /** The media types an uploaded asset may have (decision 0045). */
 export type AssetContentType =
   'text/plain' | 'text/csv' | 'image/png' | 'image/jpeg';
@@ -217,6 +229,8 @@ export interface AssetUploadRequest {
   readonly content: string | Uint8Array;
   readonly baseAssetVersion: number;
   readonly retryId: string;
+  /** The space named; the caller's own when absent (see `SpaceName`). */
+  readonly space?: SpaceName;
 }
 
 /**
@@ -238,6 +252,8 @@ export interface AssetDeleteRequest {
   readonly assetId: string;
   readonly baseAssetVersion: number;
   readonly retryId: string;
+  /** The space named; the caller's own when absent (see `SpaceName`). */
+  readonly space?: SpaceName;
 }
 
 /**
@@ -265,8 +281,8 @@ export interface AssetDownloadReceipt {
 
 /** Operations on the uploaded assets of the artifact (decision 0045). */
 export interface AssetsRuntime {
-  /** Lists the assets; needs the `assets.read` grant. */
-  list(): Promise<AssetListing>;
+  /** Lists the assets of a space; needs the `assets.read` grant. */
+  list(request?: { readonly space?: SpaceName }): Promise<AssetListing>;
   /**
    * Reads all the bytes of one asset in parts of at most 256 KiB. It resolves
    * only when the assembled bytes match the asset's size and SHA-256. A
@@ -274,7 +290,10 @@ export interface AssetsRuntime {
    * `unavailable`; a refusal from the workspace keeps its own code. Needs the
    * `assets.read` grant.
    */
-  read(request: { readonly assetId: string }): Promise<AssetContent>;
+  read(request: {
+    readonly assetId: string;
+    readonly space?: SpaceName;
+  }): Promise<AssetContent>;
   /**
    * Adds one asset; needs the `assets.write` grant, which does not include
    * `assets.read`. A new call based on a version other than the current one is
@@ -297,6 +316,7 @@ export interface AssetsRuntime {
    */
   requestDownload(request: {
     readonly assetId: string;
+    readonly space?: SpaceName;
   }): Promise<AssetDownloadReceipt>;
 }
 
@@ -343,6 +363,8 @@ export interface DataSetRequest {
   readonly value: unknown;
   readonly baseDataVersion: number;
   readonly retryId: string;
+  /** The space named; the caller's own when absent (see `SpaceName`). */
+  readonly space?: SpaceName;
 }
 
 /**
@@ -354,6 +376,8 @@ export interface DataUpdateRequest {
   readonly patch: unknown;
   readonly baseDataVersion: number;
   readonly retryId: string;
+  /** The space named; the caller's own when absent (see `SpaceName`). */
+  readonly space?: SpaceName;
 }
 
 /** The value at `path` to remove, with the rules of `DataSetRequest`. */
@@ -361,6 +385,8 @@ export interface DataRemoveRequest {
   readonly path: string;
   readonly baseDataVersion: number;
   readonly retryId: string;
+  /** The space named; the caller's own when absent (see `SpaceName`). */
+  readonly space?: SpaceName;
 }
 
 /** What a data change listener is told (decision 0053, rule 16). */
@@ -385,7 +411,10 @@ export interface DataRuntime {
    * refuses is `invalid_request`. An answer that is not for `path`, or whose
    * value is not JSON text within 1 MiB, rejects with `unavailable`.
    */
-  get(request: { readonly path: string }): Promise<DataValue>;
+  get(request: {
+    readonly path: string;
+    readonly space?: SpaceName;
+  }): Promise<DataValue>;
   /**
    * Replaces the value at `path` with `value`; needs the `data.write` grant.
    * `set` can store `null`. A value that `JSON.stringify` would change silently
@@ -407,7 +436,8 @@ export interface DataRuntime {
    */
   remove(request: DataRemoveRequest): Promise<DataWriteReceipt>;
   /**
-   * Registers `listener` to be told when this artifact's data changes. The
+   * Registers `listener` to be told when the user's own data of this
+   * artifact changes; a change of the shared space sends no hint. The
    * workspace sends this hint only to a frame that holds the `data.read`
    * grant; registering sends nothing and needs no grant. Each registration is
    * called with one argument, `{ dataVersion }`, and the same function

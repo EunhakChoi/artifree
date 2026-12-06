@@ -107,6 +107,11 @@ function keysOf(type: string): readonly string[] | undefined {
   return type === 'cancel' ? CANCEL_KEYS : REGISTRY.get(type)?.keys;
 }
 
+/** The keys a message of `type` may also carry. */
+function optionalKeysOf(type: string): readonly string[] {
+  return REGISTRY.get(type)?.optionalKeys ?? [];
+}
+
 /**
  * The id a message asks to be answered under: a positive safe integer on an
  * object of a known type, whatever else is wrong with it. A message without
@@ -129,7 +134,11 @@ function parseMessage(
   const shape = keysOf(type);
   if (shape === undefined) return undefined;
   const keys = Object.keys(message);
-  if (keys.length !== shape.length || !keys.every((key) => shape.includes(key)))
+  const optional = optionalKeysOf(type);
+  if (
+    !shape.every((key) => keys.includes(key)) ||
+    !keys.every((key) => shape.includes(key) || optional.includes(key))
+  )
     return undefined;
   if (!isCount(id) || id < 1) return undefined;
   if (type === 'cancel') return { type, id };

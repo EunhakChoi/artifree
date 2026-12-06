@@ -410,6 +410,18 @@ for (const write of WRITES)
     assert.ok(call.signal instanceof AbortSignal);
   });
 
+for (const write of WRITES)
+  test(`A shared ${write.type} reaches the client naming the shared space (decision 0060 rule 10)`, async () => {
+    const { rpc, sent, sourceCalls } = harness();
+    rpc.handle(writeOf(write, { space: 'shared' }));
+    await until(() => sent.length === 1);
+    assert.equal(sourceCalls.length, 1);
+    assert.deepEqual(sourceCalls[0].input, {
+      ...write.fields,
+      space: 'shared',
+    });
+  });
+
 /**
  * The two outcomes a write can have from base version 3: the receipt the
  * client gives for each, and the reply it becomes (rule 13).

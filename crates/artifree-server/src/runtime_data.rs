@@ -7,7 +7,18 @@
 //! the value (rule 8). The value leaves as its canonical JSON text, the form
 //! the store keeps (rule 5). A read answers at most one space, so the text is
 //! at most 1,048,576 bytes (rule 11). The calls address the calling user's own
-//! data space, as the owner's data routes do.
+//! data space, as the owner's data routes do, unless they name the shared space
+//! the artifact's head declares (decision 0060 rule 10, slice S02f3).
+//!
+//! The shared space needs no capability of its own: `data.read` reads it and
+//! `data.write` writes it. Every role reads it; a write needs the writer role
+//! the declaration names (rule 3). A shared write checks the binding, the grant
+//! and the head first, then the caller's access, the declaration and the writer
+//! role, and only then judges its arguments, so a refused writer learns nothing
+//! from how they were judged (rule 4). The store checks access, the declaration
+//! and the role again in the transaction that commits (rule 5), so a write held
+//! across a downgrade, a revocation or a change of the declaration commits
+//! nothing.
 //!
 //! `data.set`, `data.update` and `data.remove` are frame calls that need the
 //! connection's grant of `data.write`. They check the binding, the grant and
@@ -23,8 +34,8 @@
 //! feed and wakes the streams, as the owner's write does (rule 12).
 
 use artifree_contracts::api::{
-    DataWriteResponse, RuntimeDataDeleteRequest, RuntimeDataReadRequest, RuntimeDataSetRequest,
-    RuntimeDataUpdateRequest, RuntimeDataValue,
+    DataSpaceName, DataWriteResponse, RuntimeDataDeleteRequest, RuntimeDataReadRequest,
+    RuntimeDataSetRequest, RuntimeDataUpdateRequest, RuntimeDataValue,
 };
 use artifree_core::data::DataMutation;
 use artifree_domain::AppDataVersion;
@@ -34,12 +45,13 @@ use artifree_domain::identity::RequestKey;
 use artifree_ports::artifact_store::Delivery;
 
 use crate::http::AppState;
-use crate::operations::{ApiError, data_base, data_path, data_text};
+use crate::operations::{ApiError, admit_space, data_base, data_path, data_space, data_text};
 use crate::runtime_policy::Capability;
 use crate::runtime_source::{Authorized, FrameCall, HeldCall, authorize, still_permitted};
 
 /// The value at `request.path` of the caller's data space of the artifact a
-/// view is bound to, as canonical JSON text. A path with nothing at it, or one
+/// view is bound to, or of its shared space when `request.space` names it
+/// (decision 0060 rule 10), as canonical JSON text. A path with nothing at it, or one
 /// that goes through a value that is not an object, is a successful read with
 /// `exists` false and no value (decision 0031, rule 5).
 pub(crate) async fn read(
@@ -50,15 +62,16 @@ pub(crate) async fn read(
     // Authorization first: the binding (404), the grant (403), the head (409).
     // The path is judged only after all three pass.
     let granted = authorize(state, call, Capability::DataRead).await?;
+    let space = data_space(request.space);
     let path = data_path("path", &request.path)?;
     let wire_path = path.to_string();
     let (actor, artifact) = (call.actor.clone(), granted.artifact.clone());
     // The canonical text is written on the blocking thread, with the read.
     let (version, text) = state
         .run(move |artifacts| {
-            // A frame reaches only the caller's own space until a capability
-            // names the shared one (decision 0060 rule 10, slice S02f3).
-            let read = artifacts.data(&actor, &artifact, Space::Own, &path)?;
+            // A shared read checks the caller's access and the head's
+            // declaration in the snapshot it reads (decision 0060 rule 10).
+            let read = artifacts.data(&actor, &artifact, space, &path)?;
             Ok((read.version, read.value.map(|value| value.to_canonical())))
         })
         .await?;
@@ -76,7 +89,9 @@ pub(crate) async fn read(
 }
 
 /// Replaces the value at `request.path` of the caller's data space of the
-/// artifact a view is bound to, for a frame with the `data.write` grant. `null`
+/// artifact a view is bound to, or of its shared space when `request.space`
+/// names it and the caller's role may write it, for a frame with the
+/// `data.write` grant. `null`
 /// is stored as a value. The answer is the owner's [`DataWriteResponse`]
 /// (decision 0031).
 pub(crate) async fn set(
@@ -84,9 +99,10 @@ pub(crate) async fn set(
     call: &FrameCall<'_>,
     request: &RuntimeDataSetRequest,
 ) -> Result<DataWriteResponse, ApiError> {
-    // Authorization first, so a caller without a binding or the grant learns
-    // nothing from how its arguments were judged.
-    let granted = authorize(state, call, Capability::DataWrite).await?;
+    // Authorization first, so a caller without a binding, the grant or, for
+    // the shared space, the writer role learns nothing from how its arguments
+    // were judged (decision 0060 rule 4).
+    let (granted, space) = authorize_write(state, call, request.space).await?;
     let path = data_path("path", &request.path)?;
     let key = RequestKey::runtime_data_write(
         &granted.artifact,
@@ -101,7 +117,7 @@ pub(crate) async fn set(
         state,
         call,
         &granted,
-        key,
+        (key, space),
         base,
         DataChange::Set { path, value },
     )
@@ -109,8 +125,8 @@ pub(crate) async fn set(
 }
 
 /// Applies the JSON Merge Patch in `request.patch` at `request.path` of the
-/// caller's data space of the artifact a view is bound to, for a frame with the
-/// `data.write` grant (RFC 7396, decision 0031). The answer is the owner's
+/// caller's data space of the artifact a view is bound to, or of its shared
+/// space as for [`set`], for a frame with the `data.write` grant (RFC 7396, decision 0031). The answer is the owner's
 /// [`DataWriteResponse`].
 pub(crate) async fn update(
     state: &AppState,
@@ -118,7 +134,7 @@ pub(crate) async fn update(
     request: &RuntimeDataUpdateRequest,
 ) -> Result<DataWriteResponse, ApiError> {
     // The same checks, in the same order, as `set`.
-    let granted = authorize(state, call, Capability::DataWrite).await?;
+    let (granted, space) = authorize_write(state, call, request.space).await?;
     let path = data_path("path", &request.path)?;
     let key = RequestKey::runtime_data_write(
         &granted.artifact,
@@ -133,7 +149,7 @@ pub(crate) async fn update(
         state,
         call,
         &granted,
-        key,
+        (key, space),
         base,
         DataChange::Merge { path, patch: merge },
     )
@@ -141,7 +157,8 @@ pub(crate) async fn update(
 }
 
 /// Removes the value at `request.path` of the caller's data space of the
-/// artifact a view is bound to, for a frame with the `data.write` grant. A path
+/// artifact a view is bound to, or of its shared space as for [`set`], for a
+/// frame with the `data.write` grant. A path
 /// with nothing at it changes nothing. The answer is the owner's
 /// [`DataWriteResponse`].
 pub(crate) async fn remove(
@@ -150,7 +167,7 @@ pub(crate) async fn remove(
     request: &RuntimeDataDeleteRequest,
 ) -> Result<DataWriteResponse, ApiError> {
     // The same checks, in the same order, as `set`.
-    let granted = authorize(state, call, Capability::DataWrite).await?;
+    let (granted, space) = authorize_write(state, call, request.space).await?;
     let path = data_path("path", &request.path)?;
     let key = RequestKey::runtime_data_write(
         &granted.artifact,
@@ -164,11 +181,26 @@ pub(crate) async fn remove(
         state,
         call,
         &granted,
-        key,
+        (key, space),
         base,
         DataChange::Remove { path },
     )
     .await
+}
+
+/// Authorizes a frame's data write: the binding, the grant of `data.write` and
+/// the head, then, for the shared space, the caller's access, the head's
+/// declaration and the writer role it names (decision 0060 rules 3, 4 and 10).
+/// The caller's own space needs nothing more.
+async fn authorize_write(
+    state: &AppState,
+    call: &FrameCall<'_>,
+    space: Option<DataSpaceName>,
+) -> Result<(Authorized, Space), ApiError> {
+    let granted = authorize(state, call, Capability::DataWrite).await?;
+    let space = data_space(space);
+    admit_space(state, call.actor, &granted.artifact, space).await?;
+    Ok((granted, space))
 }
 
 /// Commits one data write for a frame and returns its receipt. The store fences
@@ -179,7 +211,7 @@ async fn write(
     state: &AppState,
     call: &FrameCall<'_>,
     granted: &Authorized,
-    key: RequestKey,
+    (key, space): (RequestKey, Space),
     base: AppDataVersion,
     change: DataChange,
 ) -> Result<DataWriteResponse, ApiError> {
@@ -208,7 +240,7 @@ async fn write(
                     &key,
                     &artifact,
                     DataMutation {
-                        space: Space::Own,
+                        space,
                         base,
                         change: &change,
                         now,
@@ -220,7 +252,8 @@ async fn write(
         })
         .await??;
     // A write that changed the space appended a `data_changed` row to the
-    // actor's feed (decision 0040); wake the streams as a commit does. A replay,
+    // actor's feed (decision 0040), or a `shared_data_changed` row to every
+    // reader's (decision 0060 rule 13); wake the streams as a commit does. A replay,
     // and a write that changed nothing, recorded no row.
     if outcome.delivery == Delivery::Committed && outcome.changed {
         state.feed().committed();

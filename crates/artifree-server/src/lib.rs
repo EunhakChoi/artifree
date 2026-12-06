@@ -44,6 +44,8 @@ mod runtime_data_tests;
 #[cfg(test)]
 mod runtime_data_write_tests;
 #[cfg(test)]
+mod runtime_shared_space_tests;
+#[cfg(test)]
 mod runtime_tests;
 
 use std::collections::BTreeMap;

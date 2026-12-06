@@ -249,6 +249,7 @@ fn frame_call<'a>(actor: &'a ActorId, view: &'a RuntimeView) -> FrameCall<'a> {
 fn asset_download_request(view: &RuntimeView, asset: &str) -> RuntimeAssetDownloadRequest {
     RuntimeAssetDownloadRequest {
         initialization: view.initialization.clone(),
+        space: None,
         asset_id: asset.into(),
     }
 }
