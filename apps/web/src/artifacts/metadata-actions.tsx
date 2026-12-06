@@ -75,6 +75,13 @@ interface MetadataActionsProps {
    * outcome; moving the artifact to the trash would drop it from the page.
    */
   assetsPending: boolean;
+  /**
+   * Whether the caller's role may move the artifact to the trash: the
+   * owner's alone (decision 0060 rule 3). Pin and rename are always offered,
+   * since the page shows these actions only to a role that may change the
+   * metadata, which includes every role that may use the trash.
+   */
+  mayTrash: boolean;
 }
 
 /**
@@ -121,9 +128,9 @@ export function MetadataActions(props: MetadataActionsProps) {
           Pin
         </Button>
         <RenameDialog {...props} />
-        <TrashDialog {...props} />
+        {props.mayTrash ? <TrashDialog {...props} /> : null}
       </div>
-      {props.unsaved ? (
+      {!props.mayTrash ? null : props.unsaved ? (
         <p id="trash-locked" className="text-xs text-muted-foreground">
           Save or discard your changes to move this artifact to the trash.
         </p>

@@ -5,7 +5,7 @@ import {
   RotateCwIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { ArtifreeClient } from '@artifree/client';
+import { ArtifreeClient, readMe } from '@artifree/client';
 import type { Artifact } from '@artifree/contracts';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,14 @@ import {
 } from '@/components/ui/empty';
 import { ArtifactDetail } from './artifact-detail';
 import { ArtifactNav, ListControls, readArtifacts } from './artifact-list';
-import { emptiness, inView, isFiltered, queryKey } from './list-query';
+import {
+  emptiness,
+  inView,
+  isFiltered,
+  listsEveryShared,
+  queryKey,
+} from './list-query';
+import { othersAfter } from './role-offers';
 import { START, navigate, opened } from './navigation';
 import type { NavigationEvent } from './navigation';
 import { ConnectForm } from './connect-form';
@@ -269,6 +276,11 @@ function WorkspaceBody({
 }) {
   const live = useLiveWorkspace(client);
   const { epoch, resets, learn, learnInTrash, isCurrent } = live;
+  // Who the token acts as, and the id an owner needs to share with them
+  // (decision 0060 rule 6).
+  const me = useRequest(live.canRead ? `me:${resets}` : undefined, (signal) =>
+    readMe(client, { signal }),
+  );
   const [generation, setGeneration] = useState(0);
   // What is listed and open, and what the page says about an artifact that
   // left the view, change together (decision 0014, item 5).
@@ -294,6 +306,7 @@ function WorkspaceBody({
         // Only a complete list without filters shows every artifact, so
         // only it can tell that one no longer exists.
         everything: listed.complete && !isFiltered(query),
+        everyShared: listed.complete && listsEveryShared(query),
         complete: listed.complete,
         epoch,
         resets,
@@ -311,6 +324,15 @@ function WorkspaceBody({
   useEffect(() => {
     if (fresh !== undefined) learn(fresh.epoch, fresh.list);
   }, [fresh, learn]);
+  // The artifacts a list showed as another user's, so a complete list of
+  // those shared with the caller can tell that access to one ended
+  // (decision 0060 rule 15).
+  const [others, setOthers] = useState<{
+    readonly from: typeof fresh;
+    readonly ids: ReadonlySet<string>;
+  }>(() => ({ from: undefined, ids: new Set<string>() }));
+  if (fresh !== undefined && others.from !== fresh)
+    setOthers({ from: fresh, ids: othersAfter(others.ids, fresh.list) });
   const lastList =
     artifacts.status === 'ready'
       ? artifacts.value
@@ -338,6 +360,7 @@ function WorkspaceBody({
     trashShown: query.deleted,
     unsaved: locked,
     inTrash,
+    shared: (id) => others.ids.has(id),
     fresh,
     listed,
   });
@@ -414,7 +437,9 @@ function WorkspaceBody({
       <p className="text-sm text-muted-foreground">
         {query.deleted
           ? 'Nothing in the trash matches.'
-          : 'No artifacts match.'}
+          : query.shared && query.search === ''
+            ? 'Nothing is shared with you.'
+            : 'No artifacts match.'}
       </p>
     ) : null;
 
@@ -430,6 +455,12 @@ function WorkspaceBody({
       <output aria-live="polite" className="text-sm text-muted-foreground">
         {FEED_MESSAGES[live.feed]}
       </output>
+      {me.status === 'ready' ? (
+        <p className="text-sm text-muted-foreground">
+          Connected as {me.value.label}. To share an artifact with you, its
+          owner needs your user id <code>{me.value.id}</code>.
+        </p>
+      ) : null}
       {notice === undefined ? null : (
         <div className="flex flex-wrap items-center gap-3">
           <output className="text-sm">{notice.text}</output>

@@ -122,12 +122,19 @@ export interface Opening {
   readonly unsaved: boolean;
   /** Whether the page knows the artifact is in the trash. */
   readonly inTrash: (id: string) => boolean;
+  /** Whether a list the page read showed the artifact as another user's. */
+  readonly shared: (id: string) => boolean;
   /** A list answered for the current request, if one is. */
   readonly fresh:
     | {
         readonly list: readonly { readonly id: string }[];
         /** Whether it lists every artifact, so it can tell one is gone. */
         readonly everything: boolean;
+        /**
+         * Whether it lists every artifact shared with the caller, so it can
+         * tell that access to one ended (decision 0060 rule 15).
+         */
+        readonly everyShared: boolean;
       }
     | undefined;
   /** What the list shows meanwhile. */
@@ -137,21 +144,23 @@ export interface Opening {
 /**
  * The artifact that is open (decisions 0007 and 0014). A draft keeps its
  * artifact open. Otherwise it closes once the page knows it is in the
- * trash, or once a fresh list of every artifact no longer contains it; a
- * search, a filter, or a partial list does not close it. The first listed
- * artifact outside the trash then opens, also when a list read before a
- * move still names one the page knows went there.
+ * trash, once a fresh list of every artifact no longer contains it, or,
+ * for another user's artifact, once a fresh list of every artifact shared
+ * with the caller no longer does (decision 0060 rule 15); a search, another
+ * filter, or a partial list does not close it. The first listed artifact
+ * outside the trash then opens, also when a list read before a move still
+ * names one the page knows went there.
  */
 export function opened(page: Opening): string | undefined {
   if (page.trashShown) return undefined;
   const { selected, fresh, inTrash } = page;
+  const gone = (id: string): boolean =>
+    fresh !== undefined &&
+    (fresh.everything || (fresh.everyShared && page.shared(id))) &&
+    !fresh.list.some((listed) => listed.id === id);
   const kept =
     selected !== undefined &&
-    (page.unsaved ||
-      (!inTrash(selected) &&
-        (fresh === undefined ||
-          !fresh.everything ||
-          fresh.list.some(({ id }) => id === selected))));
+    (page.unsaved || (!inTrash(selected) && !gone(selected)));
   if (kept) return selected;
   return (fresh?.list ?? page.listed)?.find(({ id }) => !inTrash(id))?.id;
 }

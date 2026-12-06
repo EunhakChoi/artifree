@@ -19,6 +19,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AccessPanel, useAccessWrites } from './access-panel';
 import type { ArtifactChanges } from './artifact-changes';
 import { AssetPanel } from './asset-panel';
 import { AssetOutcome } from './asset-writes-view';
@@ -31,6 +32,7 @@ import { HistoryPanel, useRestore } from './history-panel';
 import type { JobsDriver } from './jobs-driver';
 import { MetadataActions } from './metadata-actions';
 import type { PageDrafts } from './page-drafts';
+import { memberRole, offersFor, roleName } from './role-offers';
 import { RecoverNotice } from './trash-list';
 import { useChoice } from './use-choice';
 import { isNewer, versionOf } from './use-live-workspace';
@@ -217,6 +219,9 @@ export function ArtifactDetail({
   // They live here, so an attempt whose outcome is unknown outlives the
   // assets tab and can still be retried as it was.
   const assetWrites = useAssetWrites(client, artifactId, resets);
+  // Changes of access have their own version and gate (decision 0060 rule
+  // 6), kept here for the same reason.
+  const accessWrites = useAccessWrites(client, artifactId, resets);
   const assetsPending = assetWrites.held !== undefined || assetWrites.sending;
   useEffect(() => {
     onAssetsPendingChange(assetsPending);
@@ -253,6 +258,11 @@ export function ArtifactDetail({
       </Alert>
     );
   const { artifact, revisions } = shown;
+  // What the caller's role lets the page offer (decision 0060 rule 3). A
+  // change of role arrives as a change of access, which reads the artifact
+  // again (rule 14).
+  const offers = offersFor(artifact.role);
+  const shared = memberRole(artifact.role);
   // A save or "Load latest" asked for a newer state that has not arrived.
   const reloading = shown.generation !== generation;
   // What is shown was read before the server's data may have been
@@ -286,20 +296,26 @@ export function ArtifactDetail({
                 Type {artifact.type.id}, release {artifact.type.release}
               </Badge>
             )}
+            {shared === undefined ? null : (
+              <Badge variant="outline">Your role: {roleName(shared)}</Badge>
+            )}
             {inTrash ? null : (
               <>
-                <MetadataActions
-                  client={client}
-                  artifact={artifact}
-                  gate={metadataGate}
-                  wait={metadataWait}
-                  resets={resets}
-                  onUpdated={onMetadataChanged}
-                  onDeleted={onDeleted}
-                  onConflict={reload}
-                  unsaved={unsaved}
-                  assetsPending={assetsPending}
-                />
+                {offers.metadata ? (
+                  <MetadataActions
+                    client={client}
+                    artifact={artifact}
+                    gate={metadataGate}
+                    wait={metadataWait}
+                    resets={resets}
+                    onUpdated={onMetadataChanged}
+                    onDeleted={onDeleted}
+                    onConflict={reload}
+                    unsaved={unsaved}
+                    assetsPending={assetsPending}
+                    mayTrash={offers.trash}
+                  />
+                ) : null}
                 <DuplicateDialog
                   client={client}
                   artifact={artifact}
@@ -324,6 +340,13 @@ export function ArtifactDetail({
       </CardHeader>
       <CardContent>
         <div className="flex flex-col gap-4">
+          {offers.commit ? null : (
+            <p className="text-sm text-muted-foreground">
+              As a viewer you read, preview, duplicate and download this
+              artifact, and keep your own data and files in it. Its owner and
+              editors change it.
+            </p>
+          )}
           {stale ? (
             <output className="text-sm text-muted-foreground">
               Reading the artifact again: the server&apos;s data may have
@@ -369,6 +392,7 @@ export function ArtifactDetail({
               <TabsTrigger value="data">Data</TabsTrigger>
               <TabsTrigger value="assets">Assets</TabsTrigger>
               <TabsTrigger value="jobs">Jobs</TabsTrigger>
+              <TabsTrigger value="sharing">Sharing</TabsTrigger>
             </TabsList>
             {/* The views that read the artifact are not mounted in the
                 trash; they mount afresh once it is recovered. */}
@@ -406,6 +430,7 @@ export function ArtifactDetail({
                   unsaved={unsaved}
                   restore={restore}
                   wait={sourceWait}
+                  mayRestore={offers.commit}
                 />
               )}
             </TabsContent>
@@ -467,8 +492,23 @@ export function ArtifactDetail({
                     connected={feed === 'live'}
                     resets={resets}
                     stale={stale}
+                    mayAsk={offers.jobs}
                   />
                 </Suspense>
+              )}
+            </TabsContent>
+            <TabsContent value="sharing" className="mt-4">
+              {inTrash ? (
+                <InTrash what="see or change who may reach it" />
+              ) : (
+                <AccessPanel
+                  client={client}
+                  artifactId={artifactId}
+                  mayManage={offers.access}
+                  resets={resets}
+                  changes={unknownChanges}
+                  writes={accessWrites}
+                />
               )}
             </TabsContent>
             <TabsContent value="source" keepMounted className="mt-4">
@@ -505,6 +545,7 @@ export function ArtifactDetail({
                     onUnsavedChange={onUnsavedChange}
                     reloading={reloading}
                     inTrash={inTrash}
+                    mayCommit={offers.commit}
                   />
                 )}
               </SourceRecovery>

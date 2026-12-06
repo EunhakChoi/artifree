@@ -105,6 +105,7 @@ const page = {
   trashShown: false,
   unsaved: false,
   inTrash: () => false,
+  shared: () => false,
   fresh: undefined,
   listed: [{ id: 'a' }, { id: 'b' }],
 };
@@ -118,7 +119,7 @@ test('An artifact the page knows is in the trash closes, unless a draft holds it
   assert.equal(opened({ ...page, trashShown: true }), undefined);
   // A fresh list of every artifact closes one it does not name; a partial
   // or filtered list does not.
-  const fresh = { list: [{ id: 'b' }], everything: true };
+  const fresh = { list: [{ id: 'b' }], everything: true, everyShared: false };
   assert.equal(opened({ ...page, fresh }), 'b');
   assert.equal(
     opened({ ...page, fresh: { ...fresh, everything: false } }),
@@ -126,9 +127,36 @@ test('An artifact the page knows is in the trash closes, unless a draft holds it
   );
 });
 
+test("A complete list of what is shared closes another user's artifact it no longer names (decision 0060 rule 15)", () => {
+  const theirs = (id) => id === 'a';
+  const shared = { list: [{ id: 'b' }], everything: false, everyShared: true };
+  // Access to it ended: it closes and the first shared artifact opens.
+  assert.equal(opened({ ...page, shared: theirs, fresh: shared }), 'b');
+  // A draft still holds it.
+  assert.equal(
+    opened({ ...page, shared: theirs, fresh: shared, unsaved: true }),
+    'a',
+  );
+  // The caller's own artifact is not among those shared with it, so the
+  // shared view leaves it open, and so does a searched shared list.
+  assert.equal(opened({ ...page, fresh: shared }), 'a');
+  assert.equal(
+    opened({
+      ...page,
+      shared: theirs,
+      fresh: { ...shared, everyShared: false },
+    }),
+    'a',
+  );
+});
+
 test('The first listed artifact outside the trash opens, also from a list read before the move', () => {
   const trashed = (id) => id === 'a';
-  const fresh = { list: [{ id: 'a' }, { id: 'b' }], everything: true };
+  const fresh = {
+    list: [{ id: 'a' }, { id: 'b' }],
+    everything: true,
+    everyShared: false,
+  };
   assert.equal(
     opened({ ...page, selected: undefined, inTrash: trashed, fresh }),
     'b',
