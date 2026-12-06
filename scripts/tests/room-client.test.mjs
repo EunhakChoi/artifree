@@ -20,11 +20,12 @@ const SESSION = 'e'.repeat(32);
 const ARTIFACT = `art_${'0'.repeat(32)}`;
 const ROOM = `/v1/runtime-sessions/${SESSION}/artifacts/${ARTIFACT}/room/participants`;
 
-function member(participant, tab, self, state = '') {
+function member(participant, tab, self, state = '', actor = 'local') {
   return {
     participant,
     tab,
-    actor: 'local',
+    actor,
+    label: actor === 'local' ? 'Owner' : 'Member',
     is_me: participant === self.participant,
     same_tab: tab === self.tab,
     state,
@@ -52,6 +53,8 @@ function event(seq, participant, tab, self = { participant: 4, tab: 2 }) {
     seq,
     participant,
     tab,
+    actor: 'local',
+    label: 'Owner',
     is_me: participant === self.participant,
     same_tab: tab === self.tab,
     kind: 'cursor',
@@ -82,6 +85,29 @@ test('A consistent snapshot is accepted, with its flags as the server computed t
       [9, false, false],
       [10, false, true],
     ],
+  );
+});
+
+test("Another user's member and event keep the account and label the server named (decision 0060 rule 12)", () => {
+  const self = { participant: 4, tab: 2 };
+  const view = parseRoomSnapshot(
+    snapshot({
+      members: [member(3, 1, self, '', 'u-other'), member(4, 2, self)],
+      events: [{ ...event(9, 3, 1), actor: 'u-other', label: 'Member' }],
+    }),
+    heartbeat,
+  );
+  assert.ok(view);
+  assert.deepEqual(
+    view.members.map((m) => [m.actor, m.label]),
+    [
+      ['u-other', 'Member'],
+      ['local', 'Owner'],
+    ],
+  );
+  assert.deepEqual(
+    view.events.map((e) => [e.actor, e.label]),
+    [['u-other', 'Member']],
   );
 });
 
@@ -132,6 +158,7 @@ const refused = [
           participant: 4,
           tab: 1,
           actor: 'local',
+          label: 'Owner',
           is_me: true,
           same_tab: false,
           state: '',
@@ -278,6 +305,36 @@ const refused = [
   ['a string where a number is', { tab: '2' }, join],
   ['a zero participant', { participant: 0 }, join],
   ['missed that is not a boolean', { missed: 'no' }, heartbeat],
+  [
+    'a member without a label',
+    {
+      members: [
+        { ...member(3, 1, { participant: 4, tab: 2 }), label: '' },
+        member(4, 2, { participant: 4, tab: 2 }),
+      ],
+    },
+    heartbeat,
+  ],
+  [
+    'an event without its sender',
+    { events: [{ ...event(9, 3, 1), actor: undefined }] },
+    heartbeat,
+  ],
+  [
+    "another user's member in the viewer's tab",
+    {
+      members: [
+        member(4, 2, { participant: 4, tab: 2 }),
+        member(5, 2, { participant: 4, tab: 2 }, '', 'u-other'),
+      ],
+    },
+    heartbeat,
+  ],
+  [
+    "another user's event from the viewer's tab",
+    { events: [{ ...event(9, 5, 2), actor: 'u-other', label: 'Member' }] },
+    heartbeat,
+  ],
 ];
 
 for (const [name, change, expectation] of refused) {

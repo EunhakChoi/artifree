@@ -2932,7 +2932,15 @@ fn a_move_to_the_trash_closes_what_a_member_holds_of_that_artifact_only()
         let anas_trashed = anas.hold(&state, &trashed).await?;
         let anas_kept = anas.hold(&state, &kept).await?;
         let owners_trashed = owners.hold(&state, &trashed).await?;
-        assert_eq!(state.rooms().counts().map(|counts| counts.rooms), Some(3));
+        // The member and the owner share the artifact's room (decision 0060
+        // rule 12): two rooms, three participants.
+        assert_eq!(
+            state
+                .rooms()
+                .counts()
+                .map(|counts| (counts.rooms, counts.participants)),
+            Some((2, 3))
+        );
 
         operations::update(
             &state,
@@ -2956,8 +2964,15 @@ fn a_move_to_the_trash_closes_what_a_member_holds_of_that_artifact_only()
             state.runtime_sessions().get(&ana, &anas.tab).is_ok(),
             "the connection stays"
         );
-        // Ana's room of the kept artifact and the owner's room stay.
-        assert_eq!(state.rooms().counts().map(|counts| counts.rooms), Some(2));
+        // Ana's place in the kept artifact's room and the owner's in the
+        // trashed one's stay; only Ana's place in the trashed one's goes.
+        assert_eq!(
+            state
+                .rooms()
+                .counts()
+                .map(|counts| (counts.rooms, counts.participants)),
+            Some((2, 2))
+        );
         Ok::<(), Box<dyn Error>>(())
     })
 }
@@ -3557,7 +3572,15 @@ fn a_revocation_closes_what_the_member_holds_of_that_artifact_only() -> Result<(
         let anas_shared = anas.hold(&state, &shared).await?;
         let anas_kept = anas.hold(&state, &kept).await?;
         let owners_shared = owners.hold(&state, &shared).await?;
-        assert_eq!(state.rooms().counts().map(|counts| counts.rooms), Some(3));
+        // The member and the owner share the artifact's room (decision 0060
+        // rule 12): two rooms, three participants.
+        assert_eq!(
+            state
+                .rooms()
+                .counts()
+                .map(|counts| (counts.rooms, counts.participants)),
+            Some((2, 3))
+        );
 
         let revoked = change_access(
             &state,
@@ -3578,7 +3601,13 @@ fn a_revocation_closes_what_the_member_holds_of_that_artifact_only() -> Result<(
             state.runtime_sessions().get(&ana, &anas.tab).is_ok(),
             "the connection stays"
         );
-        assert_eq!(state.rooms().counts().map(|counts| counts.rooms), Some(2));
+        assert_eq!(
+            state
+                .rooms()
+                .counts()
+                .map(|counts| (counts.rooms, counts.participants)),
+            Some((2, 2))
+        );
         Ok::<(), Box<dyn Error>>(())
     })
 }

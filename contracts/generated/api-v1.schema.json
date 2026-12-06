@@ -2917,6 +2917,10 @@
       "additionalProperties": false,
       "description": "One ephemeral event, as the viewer of a [`RoomSnapshot`] sees it.",
       "properties": {
+        "actor": {
+          "description": "The sender's account, as in [`RoomMember::actor`], so an event says\nwho sent it even after its sender left.",
+          "type": "string"
+        },
         "data": {
           "description": "The sender's text.",
           "type": "string"
@@ -2927,6 +2931,10 @@
         },
         "kind": {
           "description": "What the sender says the event is about.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The sender's label, as in [`RoomMember::label`].",
           "type": "string"
         },
         "participant": {
@@ -2956,6 +2964,8 @@
         "seq",
         "participant",
         "tab",
+        "actor",
+        "label",
         "is_me",
         "same_tab",
         "kind",
@@ -3057,12 +3067,16 @@
       "description": "One participant in a room, as the viewer of a [`RoomSnapshot`] sees it.\n`is_me` and `same_tab` are computed by the server from the connection\nthat asked; the participant sends neither.",
       "properties": {
         "actor": {
-          "description": "The account the member acts as. Every member of a room acts as the\nartifact's owner today.",
+          "description": "The account the member acts as: the artifact's owner or one of its\nmembers, who share the artifact's room (decision 0060 rule 12). The\nserver sets it from the joining connection, never from a request.",
           "type": "string"
         },
         "is_me": {
           "description": "Whether this member is the viewer's own participant.",
           "type": "boolean"
+        },
+        "label": {
+          "description": "The label of that account when it joined, as the artifact's access\nlist names it, or the account's id when no registry holds a label.",
+          "type": "string"
         },
         "participant": {
           "description": "The participant, a number the server assigned. It is a label, not a\ncredential.",
@@ -3089,6 +3103,7 @@
         "participant",
         "tab",
         "actor",
+        "label",
         "is_me",
         "same_tab",
         "state"

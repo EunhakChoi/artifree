@@ -1847,6 +1847,11 @@ export interface RoomSnapshot {
  */
 export interface RoomEvent {
   /**
+   * The sender's account, as in [`RoomMember::actor`], so an event says
+   * who sent it even after its sender left.
+   */
+  actor: string;
+  /**
    * The sender's text.
    */
   data: string;
@@ -1858,6 +1863,10 @@ export interface RoomEvent {
    * What the sender says the event is about.
    */
   kind: string;
+  /**
+   * The sender's label, as in [`RoomMember::label`].
+   */
+  label: string;
   /**
    * The sender's participant.
    */
@@ -1883,14 +1892,20 @@ export interface RoomEvent {
  */
 export interface RoomMember {
   /**
-   * The account the member acts as. Every member of a room acts as the
-   * artifact's owner today.
+   * The account the member acts as: the artifact's owner or one of its
+   * members, who share the artifact's room (decision 0060 rule 12). The
+   * server sets it from the joining connection, never from a request.
    */
   actor: string;
   /**
    * Whether this member is the viewer's own participant.
    */
   is_me: boolean;
+  /**
+   * The label of that account when it joined, as the artifact's access
+   * list names it, or the account's id when no registry holds a label.
+   */
+  label: string;
   /**
    * The participant, a number the server assigned. It is a label, not a
    * credential.

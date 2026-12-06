@@ -7,7 +7,8 @@ source, ask the user to save a file, and, under a separate edit grant, save one
 file as a new revision, and, under their own grants, list and read, upload and
 delete, or ask the user to save, its own uploaded assets, each with its own connection grant (decisions
 0019, 0020, 0032, 0033 and 0045). Tabs can also share an in-memory room for presence and
-ephemeral events through HTTP and the TypeScript client (decision 0034); a
+ephemeral events through HTTP and the TypeScript client (decision 0034), one
+room per artifact shared by its owner and members (decision 0060); a
 frame cannot reach it. With their own grants a frame reads and writes its artifact's application data (decision 0053), and a frame that reads it is sent a version-only hint when it changes; a frame can also name an artifact's declared shared data and asset space, writing it only as the declaration allows (decision 0060). Other runtime capabilities remain proposed. Keep implemented and proposed behavior
 explicitly separate in code, UI, docs, and completion reports.
 
