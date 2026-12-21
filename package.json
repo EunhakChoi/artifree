@@ -44,21 +44,21 @@
     "check:data-unicode": "node scripts/generate-data-unicode.mjs --check"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
-    "@modelcontextprotocol/client": "2.4.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@playwright/test": "1.64.1",
-    "@shadcn/lint": "0.2.3",
-    "@types/node": "^22.0.0",
+    "@axe-core/playwright": "4.14.1",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@playwright/test": "1.66.1",
+    "@shadcn/lint": "0.2.5",
+    "@types/node": "^22.20.8",
     "ajv": "^8.17.1",
     "esbuild": "0.28.2",
     "json-schema-to-typescript": "16.0.0",
-    "oxc-parser": "0.155.0",
-    "oxlint": "1.89.0",
-    "prettier": "3.9.10",
+    "oxc-parser": "0.163.0",
+    "oxlint": "1.98.0",
+    "prettier": "3.10.3",
     "stylelint": "17.16.0",
     "stylelint-config-recommended": "18.0.0",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "yaml": "2.9.1"
   }
 }
